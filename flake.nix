@@ -29,6 +29,7 @@
           jq
           python3
           cdrkit  # genisoimage
+          qemu
         ];
 
         shellHook = ''

@@ -10,6 +10,7 @@ import (
 	"qqmgr/internal/config"
 	"qqmgr/internal/img"
 	"qqmgr/internal/trace"
+	"strings"
 )
 
 // AppContext holds the configuration and runtime context for VM operations
@@ -33,7 +34,10 @@ func NewAppContext(cfg *config.Config, configPath string) (*AppContext, error) {
 	if traceEnv := os.Getenv("QQMGR_TRACE"); traceEnv != "" {
 		// Create trace file in runtime directory
 		tracePath := filepath.Join(runtimeDir, "trace.log")
-		patterns := []string{traceEnv} // Use the env var as pattern
+		patterns := strings.Split(traceEnv, ",")
+		for i, pattern := range patterns {
+			patterns[i] = strings.TrimSpace(pattern)
+		}
 
 		tracer, err = trace.NewTraceLoggerWithFile(patterns, tracePath)
 		if err != nil {
