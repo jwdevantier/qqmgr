@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"qqmgr/internal/argparse"
 	"text/template"
 
 	"github.com/BurntSushi/toml"
@@ -171,18 +171,12 @@ func (v *VmEntry) GetAutoInjectedArgs() []string {
 
 // GetFullCommand returns the complete command with auto-injected arguments
 func (v *VmEntry) GetFullCommand() []string {
-	var allArgs []string
+	result := argparse.SplitCmdArgs(v.Cmd)
 
-	// Split each command part into individual arguments
-	for _, cmdPart := range v.Cmd {
-		args := strings.Fields(cmdPart)
-		allArgs = append(allArgs, args...)
-	}
+	// Add auto-injected args
+	result = append(result, v.GetAutoInjectedArgs()...)
 
-	// Add auto-injected arguments
-	allArgs = append(allArgs, v.GetAutoInjectedArgs()...)
-
-	return allArgs
+	return result
 }
 
 // Get path to the global configuration file
@@ -263,6 +257,12 @@ func LoadFromFile(path string) (*Config, error) {
 	// Validate image configurations
 	if err := config.validateImageConfig(); err != nil {
 		return nil, fmt.Errorf("image configuration validation failed: %w", err)
+	}
+	if config.Qemu.Bin == "" {
+		config.Qemu.Bin = "qemu-system-x86_64"
+	}
+	if config.Qemu.Img == "" {
+		config.Qemu.Img = "qemu-img"
 	}
 
 	return &config, nil

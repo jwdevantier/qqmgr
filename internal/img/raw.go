@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
-	"qqmgr/internal/trace"
 )
 
 // RawImageBuilder creates raw disk images
@@ -17,14 +16,14 @@ type RawImageBuilder struct {
 }
 
 // NewRawImageBuilder creates a new raw image builder
-func NewRawImageBuilder(config *ImageConfig, stateDir, qemuBin, qemuImg string, tracer trace.Tracer) *RawImageBuilder {
+func NewRawImageBuilder(base *BaseImageBuilder) *RawImageBuilder {
 	return &RawImageBuilder{
-		BaseImageBuilder: NewBaseImageBuilder(config, stateDir, qemuBin, qemuImg, tracer),
+		BaseImageBuilder: base,
 	}
 }
 
 // Build creates a raw image using qemu-img
-func (r *RawImageBuilder) Build(ctx context.Context) error {
+func (r *RawImageBuilder) Build(ctx context.Context, env map[string]any) error {
 	if err := r.ensureStateDir(); err != nil {
 		return fmt.Errorf("failed to create state directory: %w", err)
 	}

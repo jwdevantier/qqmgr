@@ -38,26 +38,27 @@ func NewManager(configDir, runtimeDir, qemuBin, qemuImg string, tracer trace.Tra
 func (m *Manager) CreateBuilder(config *ImageConfig, imgName string) (ImageBuilder, error) {
 	// Determine state directory
 	stateDir := filepath.Join(m.runtimeDir, "img."+imgName)
+	baseConfig := NewBaseImageBuilder(config, m.configDir, stateDir, m.qemuBin, m.qemuImg, m.tracer)
 
 	switch config.Builder {
 	case "raw":
-		return NewRawImageBuilder(config, stateDir, m.qemuBin, m.qemuImg, m.tracer), nil
+		return NewRawImageBuilder(baseConfig), nil
 	case "cloud-init":
 		templateProcessor := NewTemplateProcessor(m.configDir)
-		return NewCloudInitImageBuilder(config, stateDir, m.qemuBin, m.qemuImg, m.downloader, templateProcessor, m.tracer), nil
+		return NewCloudInitImageBuilder(baseConfig, m.downloader, templateProcessor), nil
 	default:
 		return nil, fmt.Errorf("unknown builder type: %s", config.Builder)
 	}
 }
 
 // BuildImage builds a specific image
-func (m *Manager) BuildImage(ctx context.Context, imgName string, config *ImageConfig) error {
+func (m *Manager) BuildImage(ctx context.Context, imgName string, config *ImageConfig, vars map[string]any) error {
 	builder, err := m.CreateBuilder(config, imgName)
 	if err != nil {
 		return fmt.Errorf("failed to create builder: %w", err)
 	}
 
-	return builder.Build(ctx)
+	return builder.Build(ctx, vars)
 }
 
 // GetImagePath returns the path to a built image

@@ -5,6 +5,7 @@ package img
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"qqmgr/internal/trace"
@@ -12,7 +13,8 @@ import (
 
 // ImageBuilder defines the interface for image builders
 type ImageBuilder interface {
-	Build(ctx context.Context) error
+	Build(ctx context.Context, vars map[string]any) error
+	GetEnv(vars map[string]any) map[string]any
 	GetImagePath() string
 	GetStateDir() string
 	GetManifest() (map[string]string, error) // Returns input hashes for caching
@@ -20,21 +22,51 @@ type ImageBuilder interface {
 
 // BaseImageBuilder provides common functionality for image builders
 type BaseImageBuilder struct {
-	config   *ImageConfig
-	stateDir string
-	qemuBin  string
-	qemuImg  string
-	tracer   trace.Tracer
+	config *ImageConfig
+	// path to the directory containing the config file
+	configDir string
+	// where build artifacts etc are stored
+	stateDir        string
+	qemuBin         string
+	qemuImg         string
+	envHookExecutor *EnvHookExecutor
+	tracer          trace.Tracer
+}
+
+func (b *BaseImageBuilder) GetEnv(vars map[string]any) map[string]any {
+	env := make(map[string]any)
+
+	for key, val := range vars {
+		env[key] = val
+	}
+	imgconf := b.config
+	for key, val := range imgconf.Env {
+		env[key] = val
+	}
+	if imgconf.EnvHook != nil {
+		b.tracer.Trace("img", "env hook detected, running\n")
+		// TODO: configDir was Manager.configDir (saved in TemplateProcessor)
+		if processedEnv, err := b.envHookExecutor.Execute(
+			b.config.EnvHook, b.configDir, env,
+		); err == nil {
+			env = processedEnv
+		} else {
+			fmt.Fprintf(os.Stderr, "error executing env hook (TODO: error out)\n")
+		}
+	}
+
+	return env
 }
 
 // NewBaseImageBuilder creates a new base image builder
-func NewBaseImageBuilder(config *ImageConfig, stateDir, qemuBin, qemuImg string, tracer trace.Tracer) *BaseImageBuilder {
+func NewBaseImageBuilder(config *ImageConfig, configDir, stateDir, qemuBin, qemuImg string, tracer trace.Tracer) *BaseImageBuilder {
 	return &BaseImageBuilder{
-		config:   config,
-		stateDir: stateDir,
-		qemuBin:  qemuBin,
-		qemuImg:  qemuImg,
-		tracer:   tracer,
+		config:    config,
+		configDir: configDir,
+		stateDir:  stateDir,
+		qemuBin:   qemuBin,
+		qemuImg:   qemuImg,
+		tracer:    tracer,
 	}
 }
 

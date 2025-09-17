@@ -98,7 +98,8 @@ func (ctx *AppContext) BuildImage(imgName string) error {
 	if err != nil {
 		return err
 	}
-	return ctx.ImgManager.BuildImage(context.Background(), imgName, imgConfig)
+	return ctx.ImgManager.BuildImage(
+		context.Background(), imgName, imgConfig, ctx.Config.Vars)
 }
 
 func (ctx *AppContext) Close() {

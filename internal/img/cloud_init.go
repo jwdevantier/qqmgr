@@ -15,8 +15,8 @@ import (
 	"text/template"
 	"time"
 
+	"qqmgr/internal/argparse"
 	"qqmgr/internal/downloader"
-	"qqmgr/internal/trace"
 )
 
 // CloudInitImageBuilder creates cloud-init images
@@ -24,28 +24,27 @@ type CloudInitImageBuilder struct {
 	*BaseImageBuilder
 	downloader        *downloader.Downloader
 	templateProcessor *TemplateProcessor
-	envHookExecutor   *EnvHookExecutor
+	env               map[string]any // cache generated env
 }
 
 // NewCloudInitImageBuilder creates a new cloud-init image builder
 func NewCloudInitImageBuilder(
-	config *ImageConfig,
-	stateDir, qemuBin, qemuImg string,
+	base *BaseImageBuilder,
 	downloader *downloader.Downloader,
 	templateProcessor *TemplateProcessor,
-	tracer trace.Tracer,
 ) *CloudInitImageBuilder {
 	return &CloudInitImageBuilder{
-		BaseImageBuilder:  NewBaseImageBuilder(config, stateDir, qemuBin, qemuImg, tracer),
+		BaseImageBuilder:  base,
 		downloader:        downloader,
 		templateProcessor: templateProcessor,
-		envHookExecutor:   NewEnvHookExecutor(),
 	}
 }
 
 // Build creates a cloud-init image through the multi-stage process
-func (c *CloudInitImageBuilder) Build(ctx context.Context) error {
+func (c *CloudInitImageBuilder) Build(ctx context.Context, vars map[string]any) error {
 	c.tracer.Trace("cloud-init", "Starting cloud-init image build", "stateDir", c.stateDir)
+
+	env := c.GetEnv(vars)
 
 	if err := c.ensureStateDir(); err != nil {
 		return fmt.Errorf("failed to create state directory: %w", err)
@@ -65,7 +64,7 @@ func (c *CloudInitImageBuilder) Build(ctx context.Context) error {
 
 	// Stage 3: Generate cloud-init files
 	c.tracer.Trace("cloud-init", "Stage 3: Generating cloud-init files")
-	if err := c.generateCloudInitFiles(); err != nil {
+	if err := c.generateCloudInitFiles(env); err != nil {
 		return fmt.Errorf("failed to generate cloud-init files: %w", err)
 	}
 
@@ -77,7 +76,7 @@ func (c *CloudInitImageBuilder) Build(ctx context.Context) error {
 
 	// Stage 5: Run VM for customization
 	c.tracer.Trace("cloud-init", "Stage 5: Running VM for customization")
-	if err := c.runVMForCustomization(); err != nil {
+	if err := c.runVMForCustomization(env); err != nil {
 		return fmt.Errorf("failed to run VM for customization: %w", err)
 	}
 
@@ -188,26 +187,13 @@ func (c *CloudInitImageBuilder) prepareBaseImage() error {
 }
 
 // generateCloudInitFiles generates cloud-init files from templates
-func (c *CloudInitImageBuilder) generateCloudInitFiles() error {
+func (c *CloudInitImageBuilder) generateCloudInitFiles(env map[string]any) error {
 	if len(c.config.Templates) == 0 {
 		c.tracer.Trace("templates", "No templates configured, skipping")
 		return nil
 	}
 
 	c.tracer.Trace("templates", "Generating cloud-init files", "templateCount", len(c.config.Templates))
-
-	// Execute environment hook if present
-	env := c.config.Env
-	if c.config.EnvHook != nil {
-		c.tracer.Trace("templates", "Executing environment hook", "script", c.config.EnvHook.Script)
-		configDir := c.templateProcessor.configDir // FIX: use configDir, not stateDir
-		processedEnv, err := c.envHookExecutor.Execute(c.config.EnvHook, configDir, env)
-		if err != nil {
-			return fmt.Errorf("failed to execute environment hook: %w", err)
-		}
-		env = processedEnv
-		c.tracer.Trace("templates", "Environment hook completed", "envKeys", len(env))
-	}
 
 	// Calculate template manifest
 	templateManifest, err := c.templateProcessor.CalculateTemplateHashes(c.config.Templates, env)
@@ -282,7 +268,7 @@ func (c *CloudInitImageBuilder) createCloudInitISO() error {
 }
 
 // runVMForCustomization runs the VM for image customization
-func (c *CloudInitImageBuilder) runVMForCustomization() error {
+func (c *CloudInitImageBuilder) runVMForCustomization(env map[string]any) error {
 	fmt.Printf("DEBUG: runVMForCustomization() called\n")
 	c.tracer.Trace("vm", "Starting VM customization stage", "buildArgsCount", len(c.config.BuildArgs), "buildArgs", c.config.BuildArgs)
 
@@ -294,7 +280,7 @@ func (c *CloudInitImageBuilder) runVMForCustomization() error {
 
 	// Calculate manifest for this stage
 	manifest := map[string]string{
-		"build_args": c.calculateBuildArgsHash(),
+		"build_args": c.calculateBuildArgsHash(env),
 	}
 	fmt.Printf("DEBUG: Calculated build args hash: %s\n", manifest["build_args"])
 
@@ -324,7 +310,7 @@ func (c *CloudInitImageBuilder) runVMForCustomization() error {
 	c.tracer.Trace("vm", "VM manifest does not match, running QEMU")
 
 	// Run QEMU
-	if err := c.runQEMU(); err != nil {
+	if err := c.runQEMU(env); err != nil {
 		fmt.Printf("DEBUG: QEMU failed: %v\n", err)
 		return fmt.Errorf("failed to run QEMU: %w", err)
 	}
@@ -356,6 +342,8 @@ func (c *CloudInitImageBuilder) copyFile(src, dst string) error {
 
 func (c *CloudInitImageBuilder) resizeImage(imagePath, size string) error {
 	c.tracer.Trace("qemu-img", "Resizing image", "path", imagePath, "size", size)
+	fmt.Printf("QEMU-IMG CMD: %s resize %s, %s\n", c.qemuImg, imagePath, size)
+	fmt.Printf("qemu prog '%s'\n", c.qemuImg)
 	cmd := exec.Command(c.qemuImg, "resize", imagePath, size)
 	if err := cmd.Run(); err != nil {
 		c.tracer.Trace("qemu-img", "Image resize failed", "error", err.Error())
@@ -457,24 +445,15 @@ func (c *CloudInitImageBuilder) createISO(isoPath string, manifest map[string]st
 	return nil
 }
 
-func (c *CloudInitImageBuilder) runQEMU() error {
+func (c *CloudInitImageBuilder) runQEMU(env_ map[string]any) error {
 	fmt.Printf("DEBUG: runQEMU() called\n")
 	c.tracer.Trace("qemu", "Starting QEMU VM for customization")
 
-	// Build the full environment for template rendering
-	env := c.config.Env
-	fmt.Printf("DEBUG: Initial env = %+v\n", env)
-
-	if c.config.EnvHook != nil {
-		fmt.Printf("DEBUG: Executing env hook\n")
-		configDir := c.templateProcessor.configDir // FIX: use configDir, not stateDir
-		processedEnv, err := c.envHookExecutor.Execute(c.config.EnvHook, configDir, env)
-		if err != nil {
-			fmt.Printf("DEBUG: Env hook failed: %v\n", err)
-			return fmt.Errorf("failed to execute environment hook: %w", err)
-		}
-		env = processedEnv
-		fmt.Printf("DEBUG: Processed env = %+v\n", env)
+	// Provide the full environment for template rendering
+	// create a copy, because we modify it
+	env := make(map[string]any)
+	for key, val := range env_ {
+		env[key] = val
 	}
 
 	// Add build-specific variables to environment
@@ -505,19 +484,28 @@ func (c *CloudInitImageBuilder) runQEMU() error {
 		fmt.Printf("DEBUG: Rendered arg %d: %s\n", i, args[i])
 	}
 
-	fmt.Printf("DEBUG: Final QEMU command: %s %v\n", c.qemuBin, args)
+	// fmt.Printf("DEBUG: Final QEMU command: %s %v\n", c.qemuBin, args)
 
 	// Print exact command for manual testing
-	cmdStr := c.qemuBin
-	for _, arg := range args {
-		cmdStr += " " + arg
-	}
-	fmt.Printf("EXACT QEMU COMMAND: %s\n", cmdStr)
+	// cmdStr := c.qemuBin
+	// for _, arg := range args {
+	// 	cmdStr += " " + arg
+	// }
+	// fmt.Printf("EXACT QEMU COMMAND: %s\n", cmdStr)
 	fmt.Printf("WORKING DIR: %s\n", c.stateDir)
 
 	c.tracer.Trace("qemu", "QEMU command", "binary", c.qemuBin, "args", args, "workingDir", c.stateDir)
 
-	cmd := exec.Command(c.qemuBin, args...)
+	cmdArgs := argparse.SplitCmdArgs(args)
+	for n, arg := range cmdArgs {
+		fmt.Printf("  [%d]='%s'\n", n, arg)
+	}
+	fmt.Printf("%s ", c.qemuBin)
+	for _, arg := range cmdArgs {
+		fmt.Printf("%s ", arg)
+	}
+	fmt.Printf("\n")
+	cmd := exec.Command(c.qemuBin, cmdArgs...)
 	cmd.Dir = c.stateDir
 	fmt.Printf("DEBUG: QEMU working directory: %s\n", cmd.Dir)
 
@@ -579,14 +567,12 @@ func (c *CloudInitImageBuilder) calculateFileHash(filePath string) (string, erro
 	return fmt.Sprintf("%x", hash), nil
 }
 
-func (c *CloudInitImageBuilder) calculateBuildArgsHash() string {
+func (c *CloudInitImageBuilder) calculateBuildArgsHash(env_ map[string]any) string {
 	// Build the full environment for hash calculation
-	env := c.config.Env
-	if c.config.EnvHook != nil {
-		configDir := c.templateProcessor.configDir // FIX: use configDir, not stateDir
-		if processedEnv, err := c.envHookExecutor.Execute(c.config.EnvHook, configDir, env); err == nil {
-			env = processedEnv
-		}
+	// copy, because we modify it.
+	env := make(map[string]any)
+	for key, val := range env_ {
+		env[key] = val
 	}
 
 	// Add build-specific variables to environment

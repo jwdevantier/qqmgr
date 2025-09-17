@@ -40,13 +40,13 @@ else
     if [ -z "$hostname" ]; then
         hostname="cloudvm"
     fi
-    
+
     # Escape JSON strings properly
     ssh_public_key_escaped=$(printf '%s' "$ssh_public_key" | sed 's/\\/\\\\/g; s/"/\\"/g')
     password_hash_escaped=$(printf '%s' "$password_hash" | sed 's/\\/\\\\/g; s/"/\\"/g')
     instance_id_escaped=$(printf '%s' "$instance_id" | sed 's/\\/\\\\/g; s/"/\\"/g')
     hostname_escaped=$(printf '%s' "$hostname" | sed 's/\\/\\\\/g; s/"/\\"/g')
-    
+
     # Output merged JSON (this is a simplified merge - only handles basic cases)
     printf '{"hostname":"%s","ssh_public_key":"%s","root_password_hash":"%s","instance_id":"%s"}\n' \
       "$hostname_escaped" \
