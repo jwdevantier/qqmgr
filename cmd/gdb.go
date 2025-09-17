@@ -41,7 +41,6 @@ var gdbCmd = &cobra.Command{
 			fmt.Fprintf(os.Stderr, "Error creating app context: %v\n", err)
 			os.Exit(1)
 		}
-		defer appCtx.Close()
 
 		// Resolve VM configuration
 		vmEntry, err := appCtx.ResolveVM(vmName)
@@ -82,7 +81,7 @@ var gdbCmd = &cobra.Command{
 		vmutil.DeleteLogFiles(vmEntry)
 
 		// Generate and launch GDB
-		if err := launchGDB(appCtx.Config.Qemu.Bin, vmEntry, gdbFlags); err != nil {
+		if err := launchGDB(vmEntry, gdbFlags); err != nil {
 			fmt.Fprintf(os.Stderr, "Error launching GDB: %v\n", err)
 			os.Exit(1)
 		}
@@ -94,7 +93,9 @@ func init() {
 }
 
 // launchGDB creates a temporary GDB commands file and launches GDB
-func launchGDB(qemuBin string, vmEntry *config.VmEntry, gdbFlags []string) error {
+func launchGDB(vmEntry *config.VmEntry, gdbFlags []string) error {
+	qemuBin := vmEntry.QemuBin
+
 	// Get the full command with auto-injected arguments
 	fullCmd := vmEntry.GetFullCommand()
 

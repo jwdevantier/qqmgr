@@ -11,6 +11,7 @@ import (
 
 	"qqmgr/internal"
 	"qqmgr/internal/config"
+	"qqmgr/internal/debug"
 	"qqmgr/internal/vm"
 
 	"github.com/spf13/cobra"
@@ -38,7 +39,6 @@ var statusCmd = &cobra.Command{
 			fmt.Printf("Error creating app context: %v\n", err)
 			return
 		}
-		defer appCtx.Close()
 
 		// Resolve VM configuration
 		vmEntry, err := appCtx.ResolveVM(vmName)
@@ -48,9 +48,7 @@ var statusCmd = &cobra.Command{
 		}
 
 		// Debug: print VM configuration if debug flag is enabled
-		if debugFlag {
-			fmt.Fprintf(os.Stderr, "DEBUG: VM Vars: %+v\n", vmEntry.Vars)
-		}
+		debug.Dbg("VM Vars: %+v\n", vmEntry.Vars)
 
 		// Create VM manager
 		manager := vm.NewManager(vmEntry)

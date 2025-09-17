@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"qqmgr/internal/trace"
+	"qqmgr/internal/debug"
 )
 
 // ImageBuilder defines the interface for image builders
@@ -30,7 +30,6 @@ type BaseImageBuilder struct {
 	qemuBin         string
 	qemuImg         string
 	envHookExecutor *EnvHookExecutor
-	tracer          trace.Tracer
 }
 
 func (b *BaseImageBuilder) GetEnv(vars map[string]any) map[string]any {
@@ -44,7 +43,7 @@ func (b *BaseImageBuilder) GetEnv(vars map[string]any) map[string]any {
 		env[key] = val
 	}
 	if imgconf.EnvHook != nil {
-		b.tracer.Trace("img", "env hook detected, running\n")
+		debug.Dbg("env hook detected, running it\n")
 		// TODO: configDir was Manager.configDir (saved in TemplateProcessor)
 		if processedEnv, err := b.envHookExecutor.Execute(
 			b.config.EnvHook, b.configDir, env,
@@ -53,20 +52,21 @@ func (b *BaseImageBuilder) GetEnv(vars map[string]any) map[string]any {
 		} else {
 			fmt.Fprintf(os.Stderr, "error executing env hook (TODO: error out)\n")
 		}
+	} else {
+		debug.Dbg("no env hook defined, skipping\n")
 	}
 
 	return env
 }
 
 // NewBaseImageBuilder creates a new base image builder
-func NewBaseImageBuilder(config *ImageConfig, configDir, stateDir, qemuBin, qemuImg string, tracer trace.Tracer) *BaseImageBuilder {
+func NewBaseImageBuilder(config *ImageConfig, configDir, stateDir, qemuBin, qemuImg string) *BaseImageBuilder {
 	return &BaseImageBuilder{
 		config:    config,
 		configDir: configDir,
 		stateDir:  stateDir,
 		qemuBin:   qemuBin,
 		qemuImg:   qemuImg,
-		tracer:    tracer,
 	}
 }
 

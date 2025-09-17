@@ -14,6 +14,7 @@ import (
 
 	"qqmgr/internal"
 	"qqmgr/internal/config"
+	"qqmgr/internal/debug"
 	"qqmgr/internal/vm"
 	"qqmgr/internal/vmutil"
 
@@ -41,7 +42,6 @@ var startCmd = &cobra.Command{
 			fmt.Fprintf(os.Stderr, "Error creating app context: %v\n", err)
 			os.Exit(1)
 		}
-		defer appCtx.Close()
 
 		// Resolve VM configuration
 		vmEntry, err := appCtx.ResolveVM(vmName)
@@ -81,7 +81,7 @@ var startCmd = &cobra.Command{
 		vmutil.DeleteLogFiles(vmEntry)
 
 		// Start the VM
-		if err := startVM(appCtx.Config.Qemu.Bin, vmEntry); err != nil {
+		if err := startVM(vmEntry); err != nil {
 			fmt.Fprintf(os.Stderr, "Error starting VM: %v\n", err)
 			os.Exit(1)
 		}
@@ -115,23 +115,24 @@ func validateVMArguments(cmd []string) error {
 }
 
 // startVM starts the QEMU process with proper error handling
-func startVM(qemuBin string, vmEntry *config.VmEntry) error {
+func startVM(vmEntry *config.VmEntry) error {
 	// Get the full command with auto-injected arguments
 	fullCmd := vmEntry.GetFullCommand()
 
 	// Print debug information if debug flag is enabled
-	if debugFlag {
-		fmt.Fprintf(os.Stderr, "DEBUG: QEMU binary: %s\n", qemuBin)
-		fmt.Fprintf(os.Stderr, "DEBUG: Full QEMU command:\n")
-		fmt.Fprintf(os.Stderr, "  %s %s\n", qemuBin, strings.Join(fullCmd, " "))
-		fmt.Fprintf(os.Stderr, "DEBUG: Command arguments:\n")
+	debug.Info("QEMU binary: %s\n", vmEntry.QemuBin)
+	if debug.IsInfo() {
+		debug.Info("Full QEMU command: %s %s\n", vmEntry.QemuBin, strings.Join(fullCmd, " "))
+	}
+	if debug.IsDebug() {
+		debug.Dbg("DEBUG: Command arguments:\n")
 		for i, arg := range fullCmd {
-			fmt.Fprintf(os.Stderr, "  [%d] %s\n", i, arg)
+			debug.Dbg("  [%d] %s\n", i, arg)
 		}
 	}
 
 	// Build the command
-	cmd := exec.Command(qemuBin, fullCmd...)
+	cmd := exec.Command(vmEntry.QemuBin, fullCmd...)
 
 	// Create log files for QEMU stdout/stderr
 	stdoutFile, err := os.Create(vmEntry.QemuStdoutPath())

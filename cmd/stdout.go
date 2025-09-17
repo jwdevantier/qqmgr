@@ -42,7 +42,6 @@ By default, shows the last 10 lines. Use --follow to continuously monitor output
 			fmt.Fprintf(os.Stderr, "Error creating app context: %v\n", err)
 			os.Exit(1)
 		}
-		defer appCtx.Close()
 
 		// Resolve VM configuration
 		vmEntry, err := appCtx.ResolveVM(vmName)

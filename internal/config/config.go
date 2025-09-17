@@ -3,12 +3,11 @@
 package config
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"qqmgr/internal/argparse"
-	"text/template"
+	"qqmgr/internal/debug"
 
 	"github.com/BurntSushi/toml"
 )
@@ -64,9 +63,10 @@ func (s *SSHConfig) UnmarshalTOML(data interface{}) error {
 }
 
 type VMConfig struct {
-	Cmd  []string               `toml:"cmd"`
-	Vars map[string]interface{} `toml:"vars"`
-	SSH  SSHConfig              `toml:"ssh"`
+	QemuBin string                 `toml:"qemu_bin,omitempty"`
+	Cmd     []string               `toml:"cmd"`
+	Vars    map[string]interface{} `toml:"vars"`
+	SSH     SSHConfig              `toml:"ssh"`
 }
 
 // ImageConfig represents the configuration for an image
@@ -108,7 +108,8 @@ type SourceConfig struct {
 
 // VmEntry represents a resolved VM configuration with runtime information
 type VmEntry struct {
-	Name    string                 // VM name
+	Name    string // VM name
+	QemuBin string
 	Cmd     []string               // Resolved command arguments
 	Vars    map[string]interface{} // VM variables
 	DataDir string                 // Runtime directory for this VM
@@ -330,43 +331,30 @@ func (c *Config) ResolveVM(vmName string, configPath string, imgMap map[string]i
 	// Add image map under "img" key
 	data["img"] = imgMap
 
-	var resolved []string
-	for _, cmdPart := range vm.Cmd {
-		// First pass: resolve VM variables
-		tmpl := template.New("cmd")
-		tmpl, err := tmpl.Parse(cmdPart)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse template in command: %w", err)
-		}
-
-		var buf bytes.Buffer
-		err = tmpl.Execute(&buf, data)
-		if err != nil {
-			return nil, fmt.Errorf("failed to execute template: %w", err)
-		}
-
-		// Second pass: resolve any remaining global variables
-		intermediate := buf.String()
-		tmpl2 := template.New("cmd2")
-		tmpl2, err = tmpl2.Parse(intermediate)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse intermediate template: %w", err)
-		}
-
-		var finalBuf bytes.Buffer
-		err = tmpl2.Execute(&finalBuf, data)
-		if err != nil {
-			return nil, fmt.Errorf("failed to execute final template: %w", err)
-		}
-
-		resolved = append(resolved, finalBuf.String())
+	resolved, err := argparse.RenderStrings(vm.Cmd, data)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve args in VM cmd: %w", err)
 	}
 
 	// Create VM-specific runtime directory
 	vmDataDir := filepath.Join(runtimeDir, "vm."+vmName)
 
+	var qemuBin string
+	if vm.QemuBin == "" {
+		debug.Info("Warning; VM '%s' does not specify which QEMU binary to use, using global default\n", vmName)
+		qemuBin = c.Qemu.Bin
+	} else {
+		qemuBin = vm.QemuBin
+	}
+
+	resolvedQemuBin, err := argparse.RenderStrings([]string{qemuBin}, data)
+	if err != nil {
+		return nil, fmt.Errorf("failed to resolve path to QEMU binary: %w", err)
+	}
+
 	return &VmEntry{
 		Name:    vmName,
+		QemuBin: resolvedQemuBin[0],
 		Cmd:     resolved,
 		Vars:    vmData, // Store the resolved VM data including SSH
 		DataDir: vmDataDir,

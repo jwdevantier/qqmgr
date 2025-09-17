@@ -12,10 +12,10 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"text/template"
 	"time"
 
 	"qqmgr/internal/argparse"
+	"qqmgr/internal/debug"
 	"qqmgr/internal/downloader"
 )
 
@@ -42,7 +42,7 @@ func NewCloudInitImageBuilder(
 
 // Build creates a cloud-init image through the multi-stage process
 func (c *CloudInitImageBuilder) Build(ctx context.Context, vars map[string]any) error {
-	c.tracer.Trace("cloud-init", "Starting cloud-init image build", "stateDir", c.stateDir)
+	debug.Info("starting cloud-init image build (stateDir: %s)\n", c.stateDir)
 
 	env := c.GetEnv(vars)
 
@@ -51,36 +51,36 @@ func (c *CloudInitImageBuilder) Build(ctx context.Context, vars map[string]any) 
 	}
 
 	// Stage 1: Download base image
-	c.tracer.Trace("cloud-init", "Stage 1: Downloading base image")
+	debug.Info("Stage 1: Downloading base image\n")
 	if err := c.downloadBaseImage(); err != nil {
 		return fmt.Errorf("failed to download base image: %w", err)
 	}
 
 	// Stage 2: Prepare base image (resize and create overlay)
-	c.tracer.Trace("cloud-init", "Stage 2: Preparing base image")
+	debug.Info("Stage 2: Preparing base image\n")
 	if err := c.prepareBaseImage(); err != nil {
 		return fmt.Errorf("failed to prepare base image: %w", err)
 	}
 
 	// Stage 3: Generate cloud-init files
-	c.tracer.Trace("cloud-init", "Stage 3: Generating cloud-init files")
+	debug.Info("Stage 3: Generating cloud-init files\n")
 	if err := c.generateCloudInitFiles(env); err != nil {
 		return fmt.Errorf("failed to generate cloud-init files: %w", err)
 	}
 
 	// Stage 4: Create cloud-init ISO
-	c.tracer.Trace("cloud-init", "Stage 4: Creating cloud-init ISO")
+	debug.Info("Stage 4: Creating cloud-init ISO\n")
 	if err := c.createCloudInitISO(); err != nil {
 		return fmt.Errorf("failed to create cloud-init ISO: %w", err)
 	}
 
 	// Stage 5: Run VM for customization
-	c.tracer.Trace("cloud-init", "Stage 5: Running VM for customization")
+	debug.Info("Stage 5: Running VM for customization\n")
 	if err := c.runVMForCustomization(env); err != nil {
 		return fmt.Errorf("failed to run VM for customization: %w", err)
 	}
 
-	c.tracer.Trace("cloud-init", "Cloud-init image build completed successfully")
+	debug.Info("Cloud-init image build completed successfully\n")
 	return nil
 }
 
@@ -100,7 +100,8 @@ func (c *CloudInitImageBuilder) downloadBaseImage() error {
 		return fmt.Errorf("no base image configured")
 	}
 
-	c.tracer.Trace("download", "Checking base image download", "url", c.config.BaseImg.URL, "sha256", c.config.BaseImg.SHA256Sum)
+	debug.Info("Checking base image download\n")
+	debug.Dbg("  url: %s\n  sha256: %s\n", c.config.BaseImg.URL, c.config.BaseImg.SHA256Sum)
 
 	manifestPath := filepath.Join(c.stateDir, "stage1.img.checksum")
 
@@ -110,13 +111,13 @@ func (c *CloudInitImageBuilder) downloadBaseImage() error {
 		data, err := os.ReadFile(manifestPath)
 		if err == nil && strings.TrimSpace(string(data)) == c.config.BaseImg.SHA256Sum {
 			// Already downloaded and checksum matches
-			c.tracer.Trace("download", "Base image already downloaded and checksum matches")
+			debug.Info("Base image already downloaded and checksum matches\n")
 			return nil
 		}
 	}
 
 	// Download the base image
-	c.tracer.Trace("download", "Downloading base image", "url", c.config.BaseImg.URL)
+	debug.Info("Base image missing, downloading...\n")
 	downloadedPath, err := c.downloader.Download(c.config.BaseImg.URL, c.config.BaseImg.SHA256Sum)
 	if err != nil {
 		return fmt.Errorf("failed to download base image: %w", err)
@@ -124,7 +125,7 @@ func (c *CloudInitImageBuilder) downloadBaseImage() error {
 
 	// Copy to stage1.img
 	stage1Path := filepath.Join(c.stateDir, "stage1.img")
-	c.tracer.Trace("download", "Copying downloaded image to stage1", "from", downloadedPath, "to", stage1Path)
+	debug.Dbg("Copying downloaded image to stage1\n  from: %s\n   to: %s\n", downloadedPath, stage1Path)
 	if err := c.copyFile(downloadedPath, stage1Path); err != nil {
 		return fmt.Errorf("failed to copy downloaded image: %w", err)
 	}
@@ -134,13 +135,13 @@ func (c *CloudInitImageBuilder) downloadBaseImage() error {
 		return fmt.Errorf("failed to save checksum: %w", err)
 	}
 
-	c.tracer.Trace("download", "Base image download completed", "path", stage1Path)
+	debug.Info("Base image download completed\n")
 	return nil
 }
 
 // prepareBaseImage prepares the base image (resize and create overlay)
 func (c *CloudInitImageBuilder) prepareBaseImage() error {
-	c.tracer.Trace("prepare", "Preparing base image", "targetSize", c.config.ImgSize)
+	debug.Info("Preparing base image (target size: %s)\n", c.config.ImgSize)
 
 	stage1Path := filepath.Join(c.stateDir, "stage1.img")
 	stage2Path := filepath.Join(c.stateDir, "stage2.img")
@@ -155,45 +156,48 @@ func (c *CloudInitImageBuilder) prepareBaseImage() error {
 	// Check if we need to rebuild
 	manifestPath := filepath.Join(c.stateDir, "stage2.manifest.json")
 	if c.manifestMatches(manifestPath, manifest) {
-		c.tracer.Trace("prepare", "Base image preparation is up to date, skipping")
+		debug.Info("Prepared image is already up-to-date, skipping\n")
 		return nil
 	}
 
 	// Copy stage1 to stage2
-	c.tracer.Trace("prepare", "Copying stage1 to stage2", "from", stage1Path, "to", stage2Path)
+	debug.Info("Copying stage1 image to stage2 ahead of further work")
+	debug.Dbg("  stage1: %s\n  stage2: %s\n", stage1Path, stage2Path)
 	if err := c.copyFile(stage1Path, stage2Path); err != nil {
 		return fmt.Errorf("failed to copy stage1 to stage2: %w", err)
 	}
 
 	// Resize stage2
-	c.tracer.Trace("prepare", "Resizing stage2 image", "path", stage2Path, "size", c.config.ImgSize)
+	debug.Info("Resizing stage2 image to target size\n")
 	if err := c.resizeImage(stage2Path, c.config.ImgSize); err != nil {
 		return fmt.Errorf("failed to resize image: %w", err)
 	}
 
 	// Create overlay (stage3)
-	c.tracer.Trace("prepare", "Creating overlay (stage3)", "base", stage2Path, "overlay", stage3Path)
+	debug.Info("Creating the overlay (stage3) image\n")
+	debug.Dbg("  stage2: %s\n  stage3: %s\n", stage2Path, stage3Path)
 	if err := c.createOverlay(stage2Path, stage3Path); err != nil {
 		return fmt.Errorf("failed to create overlay: %w", err)
 	}
 
 	// Save manifest
+	debug.Info("Saving manifest of inputs to the image\n")
 	if err := c.saveStageManifest(manifestPath, manifest); err != nil {
 		return fmt.Errorf("failed to save stage2 manifest: %w", err)
 	}
 
-	c.tracer.Trace("prepare", "Base image preparation completed successfully")
+	debug.Info("Base image preparation completed successfully\n")
 	return nil
 }
 
 // generateCloudInitFiles generates cloud-init files from templates
 func (c *CloudInitImageBuilder) generateCloudInitFiles(env map[string]any) error {
 	if len(c.config.Templates) == 0 {
-		c.tracer.Trace("templates", "No templates configured, skipping")
+		debug.Info("Warning: no templates configured, skipping (won't you be missing a user-data and meta-data file?).\n")
 		return nil
 	}
 
-	c.tracer.Trace("templates", "Generating cloud-init files", "templateCount", len(c.config.Templates))
+	debug.Info("Generating %d resources for the cloud-init ISO\n", len(c.config.Templates))
 
 	// Calculate template manifest
 	templateManifest, err := c.templateProcessor.CalculateTemplateHashes(c.config.Templates, env)
@@ -204,12 +208,12 @@ func (c *CloudInitImageBuilder) generateCloudInitFiles(env map[string]any) error
 	// Check if we need to rebuild
 	manifestPath := filepath.Join(c.stateDir, "templates.manifest.json")
 	if c.manifestMatches(manifestPath, templateManifest) {
-		c.tracer.Trace("templates", "Templates are up to date, skipping generation")
+		debug.Dbg("generated files are up-to-date, skipping\n")
 		return nil
 	}
 
 	// Process templates
-	c.tracer.Trace("templates", "Processing templates", "outputDir", c.stateDir)
+	debug.Trace("Processing templates, writing out to '%s'\n", c.stateDir)
 	if err := c.templateProcessor.ProcessTemplates(c.config.Templates, env, c.stateDir); err != nil {
 		return fmt.Errorf("failed to process templates: %w", err)
 	}
@@ -219,7 +223,7 @@ func (c *CloudInitImageBuilder) generateCloudInitFiles(env map[string]any) error
 		return fmt.Errorf("failed to save template manifest: %w", err)
 	}
 
-	c.tracer.Trace("templates", "Template generation completed successfully")
+	debug.Info("Successfully generated templated files\n")
 	return nil
 }
 
@@ -269,126 +273,110 @@ func (c *CloudInitImageBuilder) createCloudInitISO() error {
 
 // runVMForCustomization runs the VM for image customization
 func (c *CloudInitImageBuilder) runVMForCustomization(env map[string]any) error {
-	fmt.Printf("DEBUG: runVMForCustomization() called\n")
-	c.tracer.Trace("vm", "Starting VM customization stage", "buildArgsCount", len(c.config.BuildArgs), "buildArgs", c.config.BuildArgs)
+	debug.Info("Booting VM for cloud-init configuration")
 
 	if len(c.config.BuildArgs) == 0 {
-		fmt.Printf("DEBUG: No build args found, skipping VM execution\n")
-		c.tracer.Trace("vm", "No build args configured, skipping VM execution")
-		return nil
+		return fmt.Errorf("No `build_args` defined, cannot apply the cloud-init configuration without booting a VM!")
 	}
 
 	// Calculate manifest for this stage
 	manifest := map[string]string{
 		"build_args": c.calculateBuildArgsHash(env),
 	}
-	fmt.Printf("DEBUG: Calculated build args hash: %s\n", manifest["build_args"])
+	debug.Dbg("Calculated build args hash: %s\n", manifest["build_args"])
 
 	// Add ISO hash
 	isoPath := filepath.Join(c.stateDir, "cloud-init.iso")
-	fmt.Printf("DEBUG: Checking ISO at: %s\n", isoPath)
+	debug.Trace("Calculating hash of generated cloud-init ISO\n\t( %s )\n", isoPath)
 	if hash, err := c.calculateFileHash(isoPath); err == nil {
 		manifest["cloud_init_iso"] = hash
-		fmt.Printf("DEBUG: ISO hash: %s\n", hash)
+		debug.Trace("cloud-init ISO hash: %s\n", hash)
 	} else {
-		fmt.Printf("DEBUG: Failed to calculate ISO hash: %v\n", err)
+		return fmt.Errorf("Failed to calculate hash of cloud-init ISO: %w", err)
 	}
 
-	c.tracer.Trace("vm", "Calculated VM manifest", "manifest", manifest)
-	fmt.Printf("DEBUG: Full manifest: %+v\n", manifest)
+	debug.Trace("Calculated VM manifest: %+v\n", manifest)
 
 	// Check if we need to rebuild
 	manifestPath := filepath.Join(c.stateDir, "vm.manifest.json")
-	fmt.Printf("DEBUG: Checking manifest at: %s\n", manifestPath)
+	debug.Trace("Checking manifest '%s'\n", manifestPath)
 	if c.manifestMatches(manifestPath, manifest) {
-		fmt.Printf("DEBUG: Manifest matches, skipping VM execution\n")
-		c.tracer.Trace("vm", "VM manifest matches, skipping VM execution")
+		debug.Info("VM manifest matches -> image is already customized, skipping\n")
 		return nil
 	}
 
-	fmt.Printf("DEBUG: Manifest does not match, running QEMU\n")
-	c.tracer.Trace("vm", "VM manifest does not match, running QEMU")
+	debug.Trace("VM manifest changed, running QEMU for cloud-init to configure the image\n")
 
 	// Run QEMU
 	if err := c.runQEMU(env); err != nil {
-		fmt.Printf("DEBUG: QEMU failed: %v\n", err)
 		return fmt.Errorf("failed to run QEMU: %w", err)
 	}
 
 	// Save manifest
-	fmt.Printf("DEBUG: Saving manifest to: %s\n", manifestPath)
+	debug.Trace("Saving updated image manifest to '%s'\n", manifestPath)
 	if err := c.saveStageManifest(manifestPath, manifest); err != nil {
-		fmt.Printf("DEBUG: Failed to save manifest: %v\n", err)
 		return fmt.Errorf("failed to save VM manifest: %w", err)
 	}
 
-	fmt.Printf("DEBUG: VM customization completed successfully\n")
-	c.tracer.Trace("vm", "VM customization completed successfully")
+	debug.Info("VM customization completed successfully")
 	return nil
 }
 
 // Helper methods
 
 func (c *CloudInitImageBuilder) copyFile(src, dst string) error {
-	c.tracer.Trace("file", "Copying file", "from", src, "to", dst)
+	debug.Trace("Copying file '%s' -> '%s'\n", src, dst)
 	cmd := exec.Command("cp", src, dst)
 	if err := cmd.Run(); err != nil {
-		c.tracer.Trace("file", "File copy failed", "error", err.Error())
-		return err
+		return fmt.Errorf("Failed to copy file: %w", err)
 	}
-	c.tracer.Trace("file", "File copy completed")
 	return nil
 }
 
 func (c *CloudInitImageBuilder) resizeImage(imagePath, size string) error {
-	c.tracer.Trace("qemu-img", "Resizing image", "path", imagePath, "size", size)
-	fmt.Printf("QEMU-IMG CMD: %s resize %s, %s\n", c.qemuImg, imagePath, size)
-	fmt.Printf("qemu prog '%s'\n", c.qemuImg)
+	debug.Dbg("Resizing image '%s' to size %s\n", imagePath, size)
+	debug.Trace("  %s resize %s %s\n", c.qemuImg, imagePath, size)
 	cmd := exec.Command(c.qemuImg, "resize", imagePath, size)
 	if err := cmd.Run(); err != nil {
-		c.tracer.Trace("qemu-img", "Image resize failed", "error", err.Error())
-		return err
+		debug.Info("qemu-img image resize failed: %s", err.Error())
+		return fmt.Errorf("QEMU image resize failed: %w", err)
 	}
-	c.tracer.Trace("qemu-img", "Image resize completed")
 	return nil
 }
 
 func (c *CloudInitImageBuilder) createOverlay(basePath, overlayPath string) error {
-	c.tracer.Trace("qemu-img", "Creating overlay", "base", basePath, "overlay", overlayPath)
+	debug.Dbg("Creating image overlay '%s' on top of '%s'\n", overlayPath, basePath)
 	cmd := exec.Command(c.qemuImg, "create", "-f", "qcow2", "-F", "qcow2", "-b", basePath, overlayPath)
 	if err := cmd.Run(); err != nil {
-		c.tracer.Trace("qemu-img", "Overlay creation failed", "error", err.Error())
-		return err
+		debug.Info("Image overlay creation failed: %s\n", err.Error())
+		return fmt.Errorf("Image overlay creation failed: %w", err)
 	}
-	c.tracer.Trace("qemu-img", "Overlay creation completed")
 	return nil
 }
 
 // prepareAdditionalSources downloads additional sources (no copying needed)
 func (c *CloudInitImageBuilder) prepareAdditionalSources() error {
 	if len(c.config.Sources) == 0 {
-		c.tracer.Trace("sources", "No additional sources configured, skipping")
+		debug.Info("Image references no additional sources, skipping\n")
 		return nil
 	}
 
-	c.tracer.Trace("sources", "Preparing additional sources", "sourceCount", len(c.config.Sources))
-
 	for _, source := range c.config.Sources {
-		c.tracer.Trace("sources", "Downloading source", "filename", source.Filename, "url", source.URL)
+		debug.Trace("Downloading source '%s' from '%s'\n", source.Filename, source.URL)
+
 		// Download the source file (this ensures it's in the cache)
 		_, err := c.downloader.Download(source.URL, source.SHA256Sum)
 		if err != nil {
 			return fmt.Errorf("failed to download source %s: %w", source.Filename, err)
 		}
-		c.tracer.Trace("sources", "Source downloaded successfully", "filename", source.Filename)
+		debug.Trace("  Source downloaded successfully\n")
 	}
 
-	c.tracer.Trace("sources", "All additional sources prepared successfully")
 	return nil
 }
 
 func (c *CloudInitImageBuilder) createISO(isoPath string, manifest map[string]string) error {
-	c.tracer.Trace("iso", "Creating cloud-init ISO", "output", isoPath)
+	debug.Dbg("Creating cloud-init ISO at '%s'\n", isoPath)
 
 	// Build genisoimage command
 	args := []string{
@@ -407,7 +395,7 @@ func (c *CloudInitImageBuilder) createISO(isoPath string, manifest map[string]st
 			if _, err := os.Stat(stateFilePath); err == nil {
 				// Template file exists in state directory
 				args = append(args, fmt.Sprintf("%s=%s", filename, stateFilePath))
-				c.tracer.Trace("iso", "Adding template file to ISO", "filename", filename, "path", stateFilePath)
+				debug.Trace("Adding '%s' from '%s' to ISO\n", filename, stateFilePath)
 			} else {
 				// This might be a source file - check if it's in our sources config
 				for _, source := range c.config.Sources {
@@ -415,7 +403,7 @@ func (c *CloudInitImageBuilder) createISO(isoPath string, manifest map[string]st
 						// Use the cached file directly
 						cachedPath := c.downloader.GetCachedPath(source.SHA256Sum)
 						args = append(args, fmt.Sprintf("%s=%s", filename, cachedPath))
-						c.tracer.Trace("iso", "Adding source file to ISO", "filename", filename, "path", cachedPath)
+						debug.Trace("Adding source file '%s' from '%s' to ISO\n", filename, cachedPath)
 						break
 					}
 				}
@@ -428,8 +416,7 @@ func (c *CloudInitImageBuilder) createISO(isoPath string, manifest map[string]st
 		return fmt.Errorf("no files found to add to ISO")
 	}
 
-	c.tracer.Trace("iso", "Running genisoimage", "args", args)
-
+	debug.Trace("Generating ISO (genisoimage %v)\n", args)
 	cmd := exec.Command("genisoimage", args...)
 
 	// Capture stderr for debugging
@@ -437,18 +424,14 @@ func (c *CloudInitImageBuilder) createISO(isoPath string, manifest map[string]st
 	cmd.Stderr = &stderr
 
 	if err := cmd.Run(); err != nil {
-		c.tracer.Trace("iso", "genisoimage failed", "error", err.Error(), "stderr", stderr.String())
+		debug.Info("generating ISO failed:\n\tError: %s\n\tStderr: %s\n", err.Error(), stderr.String())
 		return fmt.Errorf("genisoimage failed: %w, stderr: %s", err, stderr.String())
 	}
 
-	c.tracer.Trace("iso", "Cloud-init ISO created successfully", "size", "check")
 	return nil
 }
 
 func (c *CloudInitImageBuilder) runQEMU(env_ map[string]any) error {
-	fmt.Printf("DEBUG: runQEMU() called\n")
-	c.tracer.Trace("qemu", "Starting QEMU VM for customization")
-
 	// Provide the full environment for template rendering
 	// create a copy, because we modify it
 	env := make(map[string]any)
@@ -461,67 +444,35 @@ func (c *CloudInitImageBuilder) runQEMU(env_ map[string]any) error {
 	env["cloud_init_iso"] = filepath.Join(c.stateDir, "cloud-init.iso")
 	fmt.Printf("DEBUG: Final env = %+v\n", env)
 
-	// Render build_args as Go templates
-	args := make([]string, len(c.config.BuildArgs))
-	fmt.Printf("DEBUG: Rendering %d build args\n", len(c.config.BuildArgs))
-	for i, arg := range c.config.BuildArgs {
-		fmt.Printf("DEBUG: Processing build arg %d: %s\n", i, arg)
-		// Create a template from the argument string
-		tmpl, err := template.New(fmt.Sprintf("build_arg_%d", i)).Parse(arg)
-		if err != nil {
-			fmt.Printf("DEBUG: Failed to parse template %d: %v\n", i, err)
-			return fmt.Errorf("failed to parse build arg template %d: %w", i, err)
-		}
-
-		// Execute template with environment
-		var buf bytes.Buffer
-		if err := tmpl.Execute(&buf, env); err != nil {
-			fmt.Printf("DEBUG: Failed to execute template %d: %v\n", i, err)
-			return fmt.Errorf("failed to execute build arg template %d: %w", i, err)
-		}
-
-		args[i] = buf.String()
-		fmt.Printf("DEBUG: Rendered arg %d: %s\n", i, args[i])
+	args, err := argparse.RenderStrings(c.config.BuildArgs, env)
+	if err != nil {
+		return fmt.Errorf("failed to resolve args in image build args: %w", err)
 	}
 
-	// fmt.Printf("DEBUG: Final QEMU command: %s %v\n", c.qemuBin, args)
-
-	// Print exact command for manual testing
-	// cmdStr := c.qemuBin
-	// for _, arg := range args {
-	// 	cmdStr += " " + arg
-	// }
-	// fmt.Printf("EXACT QEMU COMMAND: %s\n", cmdStr)
-	fmt.Printf("WORKING DIR: %s\n", c.stateDir)
-
-	c.tracer.Trace("qemu", "QEMU command", "binary", c.qemuBin, "args", args, "workingDir", c.stateDir)
+	debug.Dbg("QEMU VM Working dir: %s\n", c.stateDir)
 
 	cmdArgs := argparse.SplitCmdArgs(args)
-	for n, arg := range cmdArgs {
-		fmt.Printf("  [%d]='%s'\n", n, arg)
+	debug.Dbg("VM Command: %s %v\n", c.qemuBin, cmdArgs)
+	if debug.IsTrace() {
+		for n, arg := range cmdArgs {
+			fmt.Printf("  [%d]='%s'\n", n, arg)
+		}
+		fmt.Printf("\n")
 	}
-	fmt.Printf("%s ", c.qemuBin)
-	for _, arg := range cmdArgs {
-		fmt.Printf("%s ", arg)
-	}
-	fmt.Printf("\n")
 	cmd := exec.Command(c.qemuBin, cmdArgs...)
 	cmd.Dir = c.stateDir
-	fmt.Printf("DEBUG: QEMU working directory: %s\n", cmd.Dir)
 
 	// Let QEMU write directly to stdout/stderr for better output handling
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 
 	// Start the command
-	fmt.Printf("DEBUG: Starting QEMU process...\n")
+	debug.Dbg("Starting QEMU process...\n")
 	if err := cmd.Start(); err != nil {
-		fmt.Printf("DEBUG: Failed to start QEMU: %v\n", err)
+		debug.Info("Failed to start QEMU: %v\n", err)
 		return fmt.Errorf("failed to start QEMU: %w", err)
 	}
 
-	fmt.Printf("DEBUG: QEMU process started with PID: %d\n", cmd.Process.Pid)
-	c.tracer.Trace("qemu", "QEMU process started", "pid", cmd.Process.Pid)
 	fmt.Printf("QEMU VM started (PID: %d). Waiting for boot and cloud-init completion...\n", cmd.Process.Pid)
 
 	// Create channel for process completion
@@ -541,26 +492,23 @@ func (c *CloudInitImageBuilder) runQEMU(env_ map[string]any) error {
 	case err := <-doneCh:
 		fmt.Printf("DEBUG: QEMU process completed with error: %v\n", err)
 		if err != nil {
-			c.tracer.Trace("qemu", "QEMU process failed", "error", err.Error())
 			return fmt.Errorf("QEMU process failed: %w", err)
 		}
 	case <-time.After(10 * time.Minute): // 10 minute timeout for VM boot and shutdown
-		fmt.Printf("DEBUG: QEMU process timed out, killing\n")
-		c.tracer.Trace("qemu", "QEMU process timed out, killing")
+		fmt.Printf("QEMU process timed out, killing\n")
 		cmd.Process.Kill()
-		return fmt.Errorf("QEMU process timed out after 10 minutes")
+		return fmt.Errorf("QEMU process timed out")
 	}
 
-	fmt.Printf("DEBUG: QEMU process completed successfully\n")
-	fmt.Printf("QEMU VM completed successfully.\n")
+	fmt.Printf("VM process ended successfully\n")
 
-	c.tracer.Trace("qemu", "QEMU process completed successfully")
 	return nil
 }
 
 func (c *CloudInitImageBuilder) calculateFileHash(filePath string) (string, error) {
 	data, err := os.ReadFile(filePath)
 	if err != nil {
+		debug.Trace("Failed to read file: %v\n", err)
 		return "", err
 	}
 	hash := sha256.Sum256(data)

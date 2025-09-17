@@ -40,7 +40,6 @@ var stopCmd = &cobra.Command{
 			fmt.Printf("Error creating app context: %v\n", err)
 			os.Exit(1)
 		}
-		defer appCtx.Close()
 
 		// Resolve VM configuration
 		vmEntry, err := appCtx.ResolveVM(vmName)

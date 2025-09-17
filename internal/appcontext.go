@@ -5,12 +5,9 @@ package internal
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"qqmgr/internal/config"
 	"qqmgr/internal/img"
-	"qqmgr/internal/trace"
-	"strings"
 )
 
 // AppContext holds the configuration and runtime context for VM operations
@@ -18,7 +15,6 @@ type AppContext struct {
 	Config     *config.Config
 	ConfigPath string
 	ImgManager *img.Manager
-	Tracer     trace.Tracer
 }
 
 // NewAppContext creates a new AppContext with the given configuration and paths
@@ -29,24 +25,6 @@ func NewAppContext(cfg *config.Config, configPath string) (*AppContext, error) {
 		return nil, fmt.Errorf("failed to determine runtime directory: %w", err)
 	}
 
-	// Set up tracing
-	var tracer trace.Tracer
-	if traceEnv := os.Getenv("QQMGR_TRACE"); traceEnv != "" {
-		// Create trace file in runtime directory
-		tracePath := filepath.Join(runtimeDir, "trace.log")
-		patterns := strings.Split(traceEnv, ",")
-		for i, pattern := range patterns {
-			patterns[i] = strings.TrimSpace(pattern)
-		}
-
-		tracer, err = trace.NewTraceLoggerWithFile(patterns, tracePath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create tracer: %w", err)
-		}
-	} else {
-		tracer = trace.NewNoOpTracer()
-	}
-
 	// Get config directory for image manager
 	configDir := filepath.Dir(configPath)
 	if configPath == "qqmgr.toml" {
@@ -54,13 +32,12 @@ func NewAppContext(cfg *config.Config, configPath string) (*AppContext, error) {
 	}
 
 	// Create image manager
-	imgManager := img.NewManager(configDir, runtimeDir, cfg.Qemu.Bin, cfg.Qemu.Img, tracer)
+	imgManager := img.NewManager(configDir, runtimeDir, cfg.Qemu.Bin, cfg.Qemu.Img)
 
 	return &AppContext{
 		Config:     cfg,
 		ConfigPath: configPath,
 		ImgManager: imgManager,
-		Tracer:     tracer,
 	}, nil
 }
 
@@ -100,8 +77,4 @@ func (ctx *AppContext) BuildImage(imgName string) error {
 	}
 	return ctx.ImgManager.BuildImage(
 		context.Background(), imgName, imgConfig, ctx.Config.Vars)
-}
-
-func (ctx *AppContext) Close() {
-	ctx.Tracer.Close()
 }

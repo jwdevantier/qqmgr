@@ -32,7 +32,6 @@ var imgBuildCmd = &cobra.Command{
 			fmt.Printf("Error creating app context: %v\n", err)
 			return
 		}
-		defer appCtx.Close()
 
 		// Build the image
 		fmt.Printf("Building image '%s'...\n", imgName)

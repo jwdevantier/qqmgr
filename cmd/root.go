@@ -6,12 +6,13 @@ import (
 	"fmt"
 	"os"
 
+	"qqmgr/internal/debug"
+
 	"github.com/spf13/cobra"
 )
 
 var (
 	configFile string
-	debugFlag  bool
 )
 
 var rootCmd = &cobra.Command{
@@ -31,5 +32,5 @@ func Execute() {
 func init() {
 	// Global flags
 	rootCmd.PersistentFlags().StringVarP(&configFile, "config", "c", "", "Configuration file path (default: ./qqmgr.toml or ~/.config/qqmgr/conf.toml)")
-	rootCmd.PersistentFlags().BoolVarP(&debugFlag, "debug", "d", false, "Enable debug output")
+	rootCmd.PersistentFlags().CountVarP(&debug.VerboseLevel, "verbose", "v", "Toggle verbosity (0=normal, 1=info, 2=debug, 3=trace)")
 }

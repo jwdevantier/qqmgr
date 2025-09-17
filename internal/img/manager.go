@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 
 	"qqmgr/internal/downloader"
-	"qqmgr/internal/trace"
 )
 
 // Manager handles image building operations
@@ -18,11 +17,10 @@ type Manager struct {
 	qemuBin    string
 	qemuImg    string
 	downloader *downloader.Downloader
-	tracer     trace.Tracer
 }
 
 // NewManager creates a new image manager
-func NewManager(configDir, runtimeDir, qemuBin, qemuImg string, tracer trace.Tracer) *Manager {
+func NewManager(configDir, runtimeDir, qemuBin, qemuImg string) *Manager {
 	downloadCacheDir := filepath.Join(runtimeDir, "download_cache")
 	return &Manager{
 		configDir:  configDir,
@@ -30,7 +28,6 @@ func NewManager(configDir, runtimeDir, qemuBin, qemuImg string, tracer trace.Tra
 		qemuBin:    qemuBin,
 		qemuImg:    qemuImg,
 		downloader: downloader.NewDownloader(downloadCacheDir),
-		tracer:     tracer,
 	}
 }
 
@@ -38,7 +35,7 @@ func NewManager(configDir, runtimeDir, qemuBin, qemuImg string, tracer trace.Tra
 func (m *Manager) CreateBuilder(config *ImageConfig, imgName string) (ImageBuilder, error) {
 	// Determine state directory
 	stateDir := filepath.Join(m.runtimeDir, "img."+imgName)
-	baseConfig := NewBaseImageBuilder(config, m.configDir, stateDir, m.qemuBin, m.qemuImg, m.tracer)
+	baseConfig := NewBaseImageBuilder(config, m.configDir, stateDir, m.qemuBin, m.qemuImg)
 
 	switch config.Builder {
 	case "raw":

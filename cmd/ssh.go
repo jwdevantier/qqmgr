@@ -42,7 +42,6 @@ var sshCmd = &cobra.Command{
 			fmt.Fprintf(os.Stderr, "Error creating app context: %v\n", err)
 			os.Exit(1)
 		}
-		defer appCtx.Close()
 
 		// Generate SSH config file
 		sshConfigPath, err := internal.GenerateSSHConfig(appCtx, vmName)
@@ -83,7 +82,6 @@ func loadVMAndCheckStatus(vmName string) (*config.Config, *config.VmEntry, *vm.S
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("creating app context: %w", err)
 	}
-	defer appCtx.Close()
 
 	// Resolve VM configuration
 	vmEntry, err := appCtx.ResolveVM(vmName)
@@ -117,7 +115,6 @@ func getSSHConnectionInfo(cfg *config.Config, vmName string, status *vm.Status) 
 	if err != nil {
 		return "", 0, fmt.Errorf("creating app context: %w", err)
 	}
-	defer appCtx.Close()
 
 	// Generate SSH config file
 	sshConfigPath, err := internal.GenerateSSHConfig(appCtx, vmName)
