@@ -1,7 +1,7 @@
 version = 1
 
 [[annotations]]
-path = ["go.sum", "flake.lock", "internal/QMP_README.md"]
+path = ["go.sum", "flake.lock", "internal/QMP_README.md", "scripts/generate_env.sh", "templates/fedora_nvme_vfio/user-data.tpl", "templates/meta-data.tpl", "README.md"]
 precedence = "aggregate"
 SPDX-FileCopyrightText = "NONE"
 SPDX-License-Identifier = "CC0-1.0"
