@@ -31,26 +31,34 @@ func NewManager(configDir, runtimeDir, qemuBin, qemuImg string) *Manager {
 	}
 }
 
+var ImageBuilders = map[string]InitImageBuilderFn{
+	"raw":        NewRawImageBuilder,
+	"cloud-init": NewCloudInitImageBuilder,
+}
+
+func (m *Manager) imageStateDir(imgName string) string {
+	return filepath.Join(m.runtimeDir, "img."+imgName)
+}
+
+func (m *Manager) imageImagePath(imgName string) string {
+	return filepath.Join(m.imageStateDir(imgName), "image")
+}
+
 // CreateBuilder creates an appropriate image builder based on the configuration
-func (m *Manager) CreateBuilder(config *ImageConfig, imgName string) (ImageBuilder, error) {
+func (m *Manager) CreateBuilder(config *ImageConfig, imgName string, vars map[string]any) (ImageBuilder, error) {
 	// Determine state directory
 	stateDir := filepath.Join(m.runtimeDir, "img."+imgName)
-	baseConfig := NewBaseImageBuilder(config, m.configDir, stateDir, m.qemuBin, m.qemuImg)
-
-	switch config.Builder {
-	case "raw":
-		return NewRawImageBuilder(baseConfig), nil
-	case "cloud-init":
-		templateProcessor := NewTemplateProcessor(m.configDir)
-		return NewCloudInitImageBuilder(baseConfig, m.downloader, templateProcessor), nil
-	default:
-		return nil, fmt.Errorf("unknown builder type: %s", config.Builder)
+	baseConfig := NewBaseImageBuilder(config, m.configDir, stateDir, m.qemuImg, vars)
+	if initFn, exists := ImageBuilders[config.Builder]; exists {
+		return initFn(imgName, baseConfig, m.downloader)
+	} else {
+		return nil, fmt.Errorf("unknown builder type %s", config.Builder)
 	}
 }
 
 // BuildImage builds a specific image
 func (m *Manager) BuildImage(ctx context.Context, imgName string, config *ImageConfig, vars map[string]any) error {
-	builder, err := m.CreateBuilder(config, imgName)
+	builder, err := m.CreateBuilder(config, imgName, vars)
 	if err != nil {
 		return fmt.Errorf("failed to create builder: %w", err)
 	}
@@ -59,11 +67,6 @@ func (m *Manager) BuildImage(ctx context.Context, imgName string, config *ImageC
 }
 
 // GetImagePath returns the path to a built image
-func (m *Manager) GetImagePath(imgName string, config *ImageConfig) (string, error) {
-	builder, err := m.CreateBuilder(config, imgName)
-	if err != nil {
-		return "", fmt.Errorf("failed to create builder: %w", err)
-	}
-
-	return builder.GetImagePath(), nil
+func (m *Manager) GetImagePath(imgName string, config *ImageConfig) string {
+	return m.imageImagePath(imgName)
 }

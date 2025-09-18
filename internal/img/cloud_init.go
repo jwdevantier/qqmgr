@@ -22,22 +22,61 @@ import (
 // CloudInitImageBuilder creates cloud-init images
 type CloudInitImageBuilder struct {
 	*BaseImageBuilder
+	*CloudInitImageBuilderExtras
 	downloader        *downloader.Downloader
 	templateProcessor *TemplateProcessor
 	env               map[string]any // cache generated env
 }
 
+type CloudInitImageBuilderExtras struct {
+	BaseImg   *BaseImageConfig `json:"base_img,omitempty"`
+	Templates []TemplateConfig `json:"templates,omitempty"`
+	Sources   []SourceConfig   `json:"sources,omitempty"`
+	BuildArgs []string         `json:"build_args,omitempty"`
+	QemuBin   string           `json:"qemu_bin"`
+}
+
 // NewCloudInitImageBuilder creates a new cloud-init image builder
-func NewCloudInitImageBuilder(
-	base *BaseImageBuilder,
-	downloader *downloader.Downloader,
-	templateProcessor *TemplateProcessor,
-) *CloudInitImageBuilder {
-	return &CloudInitImageBuilder{
-		BaseImageBuilder:  base,
-		downloader:        downloader,
-		templateProcessor: templateProcessor,
+func NewCloudInitImageBuilder(name string, base *BaseImageBuilder, downloader *downloader.Downloader) (ImageBuilder, error) {
+	extras, err := DecodeExtraConfig[CloudInitImageBuilderExtras](base.config.Extra)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode image config extras: %w", err)
 	}
+
+	conf := &CloudInitImageBuilder{
+		BaseImageBuilder:            base,
+		CloudInitImageBuilderExtras: extras,
+		downloader:                  downloader,
+		templateProcessor:           NewTemplateProcessor(base.configDir),
+	}
+
+	if conf.BaseImg == nil {
+		return nil, fmt.Errorf("image config, missing base_img - you must provide an image base")
+	}
+	if strings.TrimSpace(conf.BaseImg.URL) == "" {
+		return nil, fmt.Errorf("img.%s.base_img.url -- missing value", name)
+	}
+	if strings.TrimSpace(conf.BaseImg.SHA256Sum) == "" {
+		return nil, fmt.Errorf("img.%s.base_img.sha256sum -- missing value", name)
+	}
+	// TODO: have to define qemu binary somehow
+	if len(conf.BuildArgs) == 0 {
+		return nil, fmt.Errorf("img.%s.build_args -- no build args provided, without these, the VM cannot be started and therefore cloud-init cannot configure it.", name)
+	}
+	if len(conf.Templates) < 2 {
+		return nil, fmt.Errorf("img.%s.templates - a cloud-init image MUST define at least two templates; one for user-data, another for meta-data", name)
+	}
+
+	qemuBin, err := argparse.RenderStrings([]string{conf.QemuBin}, conf.GetEnv(conf.globalVars))
+	if err != nil {
+		return nil, fmt.Errorf("img.%s.qemu_bin - failed to expand vars: %w", name, err)
+	}
+	conf.QemuBin = qemuBin[0]
+	if (strings.TrimSpace(conf.QemuBin)) == "" {
+		return nil, fmt.Errorf("img.%s.qemu_bin -- missing value, must define which qemu binary to use when starting the VM to customize the image", name)
+	}
+
+	return conf, nil
 }
 
 // Build creates a cloud-init image through the multi-stage process
@@ -84,11 +123,6 @@ func (c *CloudInitImageBuilder) Build(ctx context.Context, vars map[string]any) 
 	return nil
 }
 
-// GetImagePath returns the path to the final image
-func (c *CloudInitImageBuilder) GetImagePath() string {
-	return filepath.Join(c.stateDir, "stage3.img")
-}
-
 // GetManifest returns the current manifest for this image
 func (c *CloudInitImageBuilder) GetManifest() (map[string]string, error) {
 	return c.calculateManifest()
@@ -96,12 +130,8 @@ func (c *CloudInitImageBuilder) GetManifest() (map[string]string, error) {
 
 // downloadBaseImage downloads the base image if needed
 func (c *CloudInitImageBuilder) downloadBaseImage() error {
-	if c.config.BaseImg == nil {
-		return fmt.Errorf("no base image configured")
-	}
-
 	debug.Info("Checking base image download\n")
-	debug.Dbg("  url: %s\n  sha256: %s\n", c.config.BaseImg.URL, c.config.BaseImg.SHA256Sum)
+	debug.Dbg("  url: %s\n  sha256: %s\n", c.BaseImg.URL, c.BaseImg.SHA256Sum)
 
 	manifestPath := filepath.Join(c.stateDir, "stage1.img.checksum")
 
@@ -109,7 +139,7 @@ func (c *CloudInitImageBuilder) downloadBaseImage() error {
 	if _, err := os.Stat(manifestPath); err == nil {
 		// Check if checksum matches
 		data, err := os.ReadFile(manifestPath)
-		if err == nil && strings.TrimSpace(string(data)) == c.config.BaseImg.SHA256Sum {
+		if err == nil && strings.TrimSpace(string(data)) == c.BaseImg.SHA256Sum {
 			// Already downloaded and checksum matches
 			debug.Info("Base image already downloaded and checksum matches\n")
 			return nil
@@ -118,7 +148,7 @@ func (c *CloudInitImageBuilder) downloadBaseImage() error {
 
 	// Download the base image
 	debug.Info("Base image missing, downloading...\n")
-	downloadedPath, err := c.downloader.Download(c.config.BaseImg.URL, c.config.BaseImg.SHA256Sum)
+	downloadedPath, err := c.downloader.Download(c.BaseImg.URL, c.BaseImg.SHA256Sum)
 	if err != nil {
 		return fmt.Errorf("failed to download base image: %w", err)
 	}
@@ -131,7 +161,7 @@ func (c *CloudInitImageBuilder) downloadBaseImage() error {
 	}
 
 	// Save checksum
-	if err := os.WriteFile(manifestPath, []byte(c.config.BaseImg.SHA256Sum), 0644); err != nil {
+	if err := os.WriteFile(manifestPath, []byte(c.BaseImg.SHA256Sum), 0644); err != nil {
 		return fmt.Errorf("failed to save checksum: %w", err)
 	}
 
@@ -145,11 +175,11 @@ func (c *CloudInitImageBuilder) prepareBaseImage() error {
 
 	stage1Path := filepath.Join(c.stateDir, "stage1.img")
 	stage2Path := filepath.Join(c.stateDir, "stage2.img")
-	stage3Path := filepath.Join(c.stateDir, "stage3.img")
+	stage3Path := filepath.Join(c.stateDir, "image")
 
 	// Calculate manifest for this stage
 	manifest := map[string]string{
-		"base_img_hash": c.config.BaseImg.SHA256Sum,
+		"base_img_hash": c.BaseImg.SHA256Sum,
 		"img_size":      c.config.ImgSize,
 	}
 
@@ -192,15 +222,15 @@ func (c *CloudInitImageBuilder) prepareBaseImage() error {
 
 // generateCloudInitFiles generates cloud-init files from templates
 func (c *CloudInitImageBuilder) generateCloudInitFiles(env map[string]any) error {
-	if len(c.config.Templates) == 0 {
+	if len(c.Templates) == 0 {
 		debug.Info("Warning: no templates configured, skipping (won't you be missing a user-data and meta-data file?).\n")
 		return nil
 	}
 
-	debug.Info("Generating %d resources for the cloud-init ISO\n", len(c.config.Templates))
+	debug.Info("Generating %d resources for the cloud-init ISO\n", len(c.Templates))
 
 	// Calculate template manifest
-	templateManifest, err := c.templateProcessor.CalculateTemplateHashes(c.config.Templates, env)
+	templateManifest, err := c.templateProcessor.CalculateTemplateHashes(c.Templates, env)
 	if err != nil {
 		return fmt.Errorf("failed to calculate template manifest: %w", err)
 	}
@@ -214,7 +244,7 @@ func (c *CloudInitImageBuilder) generateCloudInitFiles(env map[string]any) error
 
 	// Process templates
 	debug.Trace("Processing templates, writing out to '%s'\n", c.stateDir)
-	if err := c.templateProcessor.ProcessTemplates(c.config.Templates, env, c.stateDir); err != nil {
+	if err := c.templateProcessor.ProcessTemplates(c.Templates, env, c.stateDir); err != nil {
 		return fmt.Errorf("failed to process templates: %w", err)
 	}
 
@@ -235,7 +265,7 @@ func (c *CloudInitImageBuilder) createCloudInitISO() error {
 	manifest := make(map[string]string)
 
 	// Add template file hashes
-	for _, tmpl := range c.config.Templates {
+	for _, tmpl := range c.Templates {
 		outputPath := filepath.Join(c.stateDir, tmpl.Output)
 		if hash, err := c.calculateFileHash(outputPath); err == nil {
 			manifest[tmpl.Output] = hash
@@ -248,7 +278,7 @@ func (c *CloudInitImageBuilder) createCloudInitISO() error {
 	}
 
 	// Add additional sources to manifest
-	for _, source := range c.config.Sources {
+	for _, source := range c.Sources {
 		manifest[source.Filename] = source.SHA256Sum
 	}
 
@@ -275,7 +305,7 @@ func (c *CloudInitImageBuilder) createCloudInitISO() error {
 func (c *CloudInitImageBuilder) runVMForCustomization(env map[string]any) error {
 	debug.Info("Booting VM for cloud-init configuration")
 
-	if len(c.config.BuildArgs) == 0 {
+	if len(c.BuildArgs) == 0 {
 		return fmt.Errorf("No `build_args` defined, cannot apply the cloud-init configuration without booting a VM!")
 	}
 
@@ -356,12 +386,12 @@ func (c *CloudInitImageBuilder) createOverlay(basePath, overlayPath string) erro
 
 // prepareAdditionalSources downloads additional sources (no copying needed)
 func (c *CloudInitImageBuilder) prepareAdditionalSources() error {
-	if len(c.config.Sources) == 0 {
+	if len(c.Sources) == 0 {
 		debug.Info("Image references no additional sources, skipping\n")
 		return nil
 	}
 
-	for _, source := range c.config.Sources {
+	for _, source := range c.Sources {
 		debug.Trace("Downloading source '%s' from '%s'\n", source.Filename, source.URL)
 
 		// Download the source file (this ensures it's in the cache)
@@ -398,7 +428,7 @@ func (c *CloudInitImageBuilder) createISO(isoPath string, manifest map[string]st
 				debug.Trace("Adding '%s' from '%s' to ISO\n", filename, stateFilePath)
 			} else {
 				// This might be a source file - check if it's in our sources config
-				for _, source := range c.config.Sources {
+				for _, source := range c.Sources {
 					if source.Filename == filename {
 						// Use the cached file directly
 						cachedPath := c.downloader.GetCachedPath(source.SHA256Sum)
@@ -440,11 +470,11 @@ func (c *CloudInitImageBuilder) runQEMU(env_ map[string]any) error {
 	}
 
 	// Add build-specific variables to environment
-	env["img_self"] = c.GetImagePath()
+	env["img_self"] = filepath.Join(c.stateDir, "image")
 	env["cloud_init_iso"] = filepath.Join(c.stateDir, "cloud-init.iso")
 	fmt.Printf("DEBUG: Final env = %+v\n", env)
 
-	args, err := argparse.RenderStrings(c.config.BuildArgs, env)
+	args, err := argparse.RenderStrings(c.BuildArgs, env)
 	if err != nil {
 		return fmt.Errorf("failed to resolve args in image build args: %w", err)
 	}
@@ -452,14 +482,14 @@ func (c *CloudInitImageBuilder) runQEMU(env_ map[string]any) error {
 	debug.Dbg("QEMU VM Working dir: %s\n", c.stateDir)
 
 	cmdArgs := argparse.SplitCmdArgs(args)
-	debug.Dbg("VM Command: %s %v\n", c.qemuBin, cmdArgs)
+	debug.Dbg("VM Command: %s %v\n", c.QemuBin, cmdArgs)
 	if debug.IsTrace() {
 		for n, arg := range cmdArgs {
 			fmt.Printf("  [%d]='%s'\n", n, arg)
 		}
 		fmt.Printf("\n")
 	}
-	cmd := exec.Command(c.qemuBin, cmdArgs...)
+	cmd := exec.Command(c.QemuBin, cmdArgs...)
 	cmd.Dir = c.stateDir
 
 	// Let QEMU write directly to stdout/stderr for better output handling
@@ -524,11 +554,11 @@ func (c *CloudInitImageBuilder) calculateBuildArgsHash(env_ map[string]any) stri
 	}
 
 	// Add build-specific variables to environment
-	env["img_self"] = c.GetImagePath()
+	env["img_self"] = filepath.Join(c.stateDir, "image")
 	env["cloud_init_iso"] = filepath.Join(c.stateDir, "cloud-init.iso")
 
 	// Create a combined hash of build args and environment
-	buildArgsData := strings.Join(c.config.BuildArgs, "|")
+	buildArgsData := strings.Join(c.BuildArgs, "|")
 	envData, _ := json.Marshal(env)
 
 	combinedData := buildArgsData + "|" + string(envData)

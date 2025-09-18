@@ -6,7 +6,13 @@ import "qqmgr/internal/config"
 
 // Re-export types from config package for convenience
 type ImageConfig = config.ImageConfig
-type BaseImageConfig = config.BaseImageConfig
+
+// BaseImageConfig represents configuration for a base image
+type BaseImageConfig struct {
+	URL       string `json:"url"`
+	SHA256Sum string `json:"sha256sum"`
+}
+
 type EnvHookConfig = config.EnvHookConfig
 type TemplateConfig = config.TemplateConfig
 type SourceConfig = config.SourceConfig

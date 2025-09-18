@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"qqmgr/internal/downloader"
 )
 
 // RawImageBuilder creates raw disk images
@@ -16,10 +17,10 @@ type RawImageBuilder struct {
 }
 
 // NewRawImageBuilder creates a new raw image builder
-func NewRawImageBuilder(base *BaseImageBuilder) *RawImageBuilder {
+func NewRawImageBuilder(name string, base *BaseImageBuilder, _ *downloader.Downloader) (ImageBuilder, error) {
 	return &RawImageBuilder{
 		BaseImageBuilder: base,
-	}
+	}, nil
 }
 
 // Build creates a raw image using qemu-img
@@ -58,11 +59,6 @@ func (r *RawImageBuilder) Build(ctx context.Context, env map[string]any) error {
 	return nil
 }
 
-// GetImagePath returns the path to the created image
-func (r *RawImageBuilder) GetImagePath() string {
-	return filepath.Join(r.stateDir, "image.img")
-}
-
 // GetManifest returns the current manifest for this image
 func (r *RawImageBuilder) GetManifest() (map[string]string, error) {
 	return r.calculateManifest()
@@ -96,7 +92,7 @@ func (r *RawImageBuilder) calculateManifest() (map[string]string, error) {
 
 // createRawImage creates the raw image using qemu-img
 func (r *RawImageBuilder) createRawImage() error {
-	imagePath := r.GetImagePath()
+	imagePath := filepath.Join(r.stateDir, "image")
 
 	cmd := exec.Command(r.qemuImg, "create", "-f", "raw", imagePath, r.config.ImgSize)
 	// Don't set cmd.Dir since we're using absolute paths

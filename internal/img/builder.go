@@ -9,16 +9,36 @@ import (
 	"os"
 	"path/filepath"
 	"qqmgr/internal/debug"
+	"qqmgr/internal/downloader"
 )
+
+// Generic helper function to convert map[string]any to any struct type
+// Intended to be used when converting the `extras` provided to an ImageConfig
+// into a structure specific to the concrete type of image builder
+func DecodeExtraConfig[T any](extra map[string]any) (*T, error) {
+	var result T
+
+	jsonBytes, err := json.Marshal(extra)
+	if err != nil {
+		return nil, fmt.Errorf("failed to marshal extra config: %w", err)
+	}
+
+	if err := json.Unmarshal(jsonBytes, &result); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
+	}
+
+	return &result, nil
+}
 
 // ImageBuilder defines the interface for image builders
 type ImageBuilder interface {
 	Build(ctx context.Context, vars map[string]any) error
 	GetEnv(vars map[string]any) map[string]any
-	GetImagePath() string
 	GetStateDir() string
 	GetManifest() (map[string]string, error) // Returns input hashes for caching
 }
+
+type InitImageBuilderFn func(name string, base *BaseImageBuilder, downloader *downloader.Downloader) (ImageBuilder, error)
 
 // BaseImageBuilder provides common functionality for image builders
 type BaseImageBuilder struct {
@@ -27,46 +47,59 @@ type BaseImageBuilder struct {
 	configDir string
 	// where build artifacts etc are stored
 	stateDir        string
-	qemuBin         string
 	qemuImg         string
 	envHookExecutor *EnvHookExecutor
+
+	// global [vars] section from config
+	globalVars map[string]any
+
+	// used for caching GetEnv()
+	_env map[string]any
 }
 
 func (b *BaseImageBuilder) GetEnv(vars map[string]any) map[string]any {
-	env := make(map[string]any)
+	if b._env == nil {
+		env := make(map[string]any)
 
-	for key, val := range vars {
-		env[key] = val
-	}
-	imgconf := b.config
-	for key, val := range imgconf.Env {
-		env[key] = val
-	}
-	if imgconf.EnvHook != nil {
-		debug.Dbg("env hook detected, running it\n")
-		// TODO: configDir was Manager.configDir (saved in TemplateProcessor)
-		if processedEnv, err := b.envHookExecutor.Execute(
-			b.config.EnvHook, b.configDir, env,
-		); err == nil {
-			env = processedEnv
-		} else {
-			fmt.Fprintf(os.Stderr, "error executing env hook (TODO: error out)\n")
+		for key, val := range vars {
+			env[key] = val
 		}
-	} else {
-		debug.Dbg("no env hook defined, skipping\n")
+		imgconf := b.config
+		for key, val := range imgconf.Env {
+			env[key] = val
+		}
+
+		if imgconf.EnvHook != nil {
+			debug.Dbg("env hook detected, running it\n")
+			// TODO: configDir was Manager.configDir (saved in TemplateProcessor)
+			if processedEnv, err := b.envHookExecutor.Execute(
+				b.config.EnvHook, b.configDir, env,
+			); err == nil {
+				env = processedEnv
+			} else {
+				fmt.Fprintf(os.Stderr, "error executing env hook (TODO: error out)\n")
+			}
+		} else {
+			debug.Dbg("no env hook defined, skipping\n")
+		}
+		b._env = env
 	}
 
-	return env
+	m := make(map[string]any)
+	for k, v := range b._env {
+		m[k] = v
+	}
+	return m
 }
 
 // NewBaseImageBuilder creates a new base image builder
-func NewBaseImageBuilder(config *ImageConfig, configDir, stateDir, qemuBin, qemuImg string) *BaseImageBuilder {
+func NewBaseImageBuilder(config *ImageConfig, configDir, stateDir, qemuImg string, vars map[string]any) *BaseImageBuilder {
 	return &BaseImageBuilder{
-		config:    config,
-		configDir: configDir,
-		stateDir:  stateDir,
-		qemuBin:   qemuBin,
-		qemuImg:   qemuImg,
+		config:     config,
+		configDir:  configDir,
+		stateDir:   stateDir,
+		qemuImg:    qemuImg,
+		globalVars: vars,
 	}
 }
 

@@ -48,10 +48,7 @@ func (ctx *AppContext) ResolveVM(vmName string) (*config.VmEntry, error) {
 	if len(ctx.Config.Images) > 0 {
 		// Get path for each image
 		for imgName, imgConfig := range ctx.Config.Images {
-			imgPath, err := ctx.ImgManager.GetImagePath(imgName, &imgConfig)
-			if err != nil {
-				return nil, fmt.Errorf("failed to resolve image path for '%s': %w", imgName, err)
-			}
+			imgPath := ctx.ImgManager.GetImagePath(imgName, &imgConfig)
 			imgMap[imgName] = imgPath
 		}
 	}
@@ -66,7 +63,7 @@ func (ctx *AppContext) GetImagePath(imgName string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return ctx.ImgManager.GetImagePath(imgName, imgConfig)
+	return ctx.ImgManager.GetImagePath(imgName, imgConfig), nil
 }
 
 // BuildImage builds a specific image

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"qqmgr/internal/argparse"
 	"qqmgr/internal/debug"
+	"strings"
 
 	"github.com/BurntSushi/toml"
 )
@@ -63,28 +64,60 @@ func (s *SSHConfig) UnmarshalTOML(data interface{}) error {
 }
 
 type VMConfig struct {
-	QemuBin string                 `toml:"qemu_bin,omitempty"`
+	QemuBin string                 `toml:"qemu_bin"`
 	Cmd     []string               `toml:"cmd"`
 	Vars    map[string]interface{} `toml:"vars"`
 	SSH     SSHConfig              `toml:"ssh"`
 }
 
-// ImageConfig represents the configuration for an image
-type ImageConfig struct {
-	Builder   string                 `toml:"builder"` // Required: "raw" or "cloud-init"
-	ImgSize   string                 `toml:"img_size"`
-	BaseImg   *BaseImageConfig       `toml:"base_img,omitempty"`
-	Env       map[string]interface{} `toml:"env,omitempty"`
-	EnvHook   *EnvHookConfig         `toml:"env_hook,omitempty"`
-	Templates []TemplateConfig       `toml:"templates,omitempty"`
-	Sources   []SourceConfig         `toml:"sources,omitempty"`
-	BuildArgs []string               `toml:"build_args,omitempty"`
+type imageConfigBase struct {
+	Builder string                 `toml:"builder"` // Required: "raw" or "cloud-init"
+	ImgSize string                 `toml:"img_size"`
+	Env     map[string]interface{} `toml:"env,omitempty"`
+	EnvHook *EnvHookConfig         `toml:"env_hook,omitempty"`
 }
 
-// BaseImageConfig represents configuration for a base image
-type BaseImageConfig struct {
-	URL       string `toml:"url"`
-	SHA256Sum string `toml:"sha256sum"`
+// ImageConfig represents the configuration for an image
+type ImageConfig struct {
+	imageConfigBase
+	// Allow specialized builders to take additional arguments
+	Extra map[string]any
+}
+
+func (ic *ImageConfig) UnmarshalTOML(data any) error {
+	m, ok := data.(map[string]any)
+	if !ok {
+		return fmt.Errorf("must get a table of values")
+	}
+
+	var icBase imageConfigBase
+	// Sigh, I hate this API..
+	// Anyway, to leverage the TOML library's ability to parse
+	// In general, we have to apparently RE-ENCODE the TOML at this level
+	// Before we can ask the library to *decode* again.
+	// (Sounds wasteful? Yea.)
+	var b strings.Builder
+	if err := toml.NewEncoder(&b).Encode(m); err != nil {
+		panic("failing to encode values to TOML which were originally decoded from TOML, probably impossible")
+	}
+
+	enc := toml.NewDecoder(strings.NewReader(b.String()))
+	if _, err := enc.Decode(&icBase); err != nil {
+		return err
+	}
+
+	ic.imageConfigBase = icBase
+	ic.Extra = make(map[string]any)
+	for k, v := range m {
+		switch k {
+		case "builder", "img_size", "env", "env_hook":
+			continue
+		default:
+			ic.Extra[k] = v
+		}
+	}
+
+	return nil
 }
 
 // EnvHookConfig represents configuration for an environment hook
@@ -95,15 +128,15 @@ type EnvHookConfig struct {
 
 // TemplateConfig represents configuration for a template
 type TemplateConfig struct {
-	Template string `toml:"template"`
-	Output   string `toml:"output"`
+	Template string `json:"template"`
+	Output   string `json:"output"`
 }
 
 // SourceConfig represents configuration for an additional source
 type SourceConfig struct {
-	URL       string `toml:"url"`
-	SHA256Sum string `toml:"sha256sum"`
-	Filename  string `toml:"filename"`
+	URL       string `json:"url"`
+	SHA256Sum string `json:"sha256sum"`
+	Filename  string `json:"filename"`
 }
 
 // VmEntry represents a resolved VM configuration with runtime information
@@ -266,6 +299,13 @@ func LoadFromFile(path string) (*Config, error) {
 		config.Qemu.Img = "qemu-img"
 	}
 
+	if debug.IsTrace() {
+		debug.Trace("Images\n")
+		for _, img := range config.Images {
+			debug.Trace("%v\n\n", img)
+		}
+	}
+
 	return &config, nil
 }
 
@@ -401,11 +441,6 @@ func (c *Config) validateImageConfig() error {
 
 		if img.ImgSize == "" {
 			return fmt.Errorf("image '%s' missing required img_size configuration", imgName)
-		}
-
-		// For cloud-init images, require base image
-		if img.Builder == "cloud-init" && img.BaseImg == nil {
-			return fmt.Errorf("cloud-init image '%s' missing required base_img configuration", imgName)
 		}
 	}
 	return nil
