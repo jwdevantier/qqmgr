@@ -32,7 +32,7 @@ func NewAppContext(cfg *config.Config, configPath string) (*AppContext, error) {
 	}
 
 	// Create image manager
-	imgManager := img.NewManager(configDir, runtimeDir, cfg.Qemu.Bin, cfg.Qemu.Img)
+	imgManager := img.NewManager(configDir, runtimeDir, cfg.Qemu.Img)
 
 	return &AppContext{
 		Config:     cfg,

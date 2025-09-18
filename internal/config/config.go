@@ -22,7 +22,6 @@ type Config struct {
 }
 
 type QemuConfig struct {
-	Bin string `toml:"bin"`
 	Img string `toml:"img"`
 }
 
@@ -292,9 +291,6 @@ func LoadFromFile(path string) (*Config, error) {
 	if err := config.validateImageConfig(); err != nil {
 		return nil, fmt.Errorf("image configuration validation failed: %w", err)
 	}
-	if config.Qemu.Bin == "" {
-		config.Qemu.Bin = "qemu-system-x86_64"
-	}
 	if config.Qemu.Img == "" {
 		config.Qemu.Img = "qemu-img"
 	}
@@ -379,17 +375,13 @@ func (c *Config) ResolveVM(vmName string, configPath string, imgMap map[string]i
 	// Create VM-specific runtime directory
 	vmDataDir := filepath.Join(runtimeDir, "vm."+vmName)
 
-	var qemuBin string
-	if vm.QemuBin == "" {
-		debug.Info("Warning; VM '%s' does not specify which QEMU binary to use, using global default\n", vmName)
-		qemuBin = c.Qemu.Bin
-	} else {
-		qemuBin = vm.QemuBin
-	}
-
-	resolvedQemuBin, err := argparse.RenderStrings([]string{qemuBin}, data)
+	resolvedQemuBin, err := argparse.RenderStrings([]string{vm.QemuBin}, data)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve path to QEMU binary: %w", err)
+	}
+
+	if strings.TrimSpace(resolvedQemuBin[0]) == "" {
+		return nil, fmt.Errorf("vm.%s.qemu_bin -- not set, you must define which qemu binary the VM should use", vmName)
 	}
 
 	return &VmEntry{

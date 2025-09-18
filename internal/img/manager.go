@@ -20,12 +20,11 @@ type Manager struct {
 }
 
 // NewManager creates a new image manager
-func NewManager(configDir, runtimeDir, qemuBin, qemuImg string) *Manager {
+func NewManager(configDir, runtimeDir, qemuImg string) *Manager {
 	downloadCacheDir := filepath.Join(runtimeDir, "download_cache")
 	return &Manager{
 		configDir:  configDir,
 		runtimeDir: runtimeDir,
-		qemuBin:    qemuBin,
 		qemuImg:    qemuImg,
 		downloader: downloader.NewDownloader(downloadCacheDir),
 	}
