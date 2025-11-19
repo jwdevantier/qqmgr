@@ -15,7 +15,6 @@ func TestSSHConfigGeneration(t *testing.T) {
 	tempDir := t.TempDir()
 
 	testConfigContent := `[qemu]
-bin = "qemu-system-x86_64"
 
 [ssh]
 ServerAliveInterval = 300
@@ -24,6 +23,7 @@ UserKnownHostsFile = "/dev/null"
 StrictHostKeyChecking = "no"
 
 [vm.test-vm]
+qemu_bin = "qemu-system-x86_64"
 cmd = ["-nodefaults"]
 
 [vm.test-vm.ssh]
@@ -43,8 +43,14 @@ Compression = "yes"`
 		t.Fatalf("Failed to load config: %v", err)
 	}
 
+	// Create AppContext for testing
+	appCtx, err := NewAppContext(config, testFile)
+	if err != nil {
+		t.Fatalf("Failed to create AppContext: %v", err)
+	}
+
 	// Test SSH config generation
-	sshConfigPath, err := GenerateSSHConfig(config, "test-vm", testFile)
+	sshConfigPath, err := GenerateSSHConfig(appCtx, "test-vm")
 	if err != nil {
 		t.Fatalf("Failed to generate SSH config: %v", err)
 	}
@@ -101,6 +107,7 @@ ServerAliveInterval = 300
 ServerAliveCountMax = 3
 
 [vm.test-vm]
+qemu_bin = "qemu-system-x86_64"
 cmd = ["-nodefaults"]
 
 [vm.test-vm.ssh]
