@@ -62,7 +62,7 @@ func isLocalPathDirectory(path string) bool {
 	if info.IsDir() {
 		fmt.Printf("isDir TRUE")
 	}
-	fmt.Printf("isLocalPathDirectory: %b\n", out)
+	fmt.Printf("isLocalPathDirectory: %t\n", out)
 	return out
 }
 

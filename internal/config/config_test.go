@@ -114,6 +114,7 @@ UserKnownHostsFile = "/dev/null"
 StrictHostKeyChecking = "no"
 
 [vm.test-vm]
+qemu_bin = "qemu-system-x86_64"
 cmd = [
     "-nodefaults",
     "-machine q35,accel=kvm",
@@ -132,7 +133,6 @@ ServerAliveInterval = 60
 Compression = "yes"`,
 			want: &Config{
 				Qemu: QemuConfig{
-					Bin: "qemu-system-x86_64",
 					Img: "qemu-img",
 				},
 				Vars: map[string]interface{}{
@@ -140,6 +140,7 @@ Compression = "yes"`,
 				},
 				VMs: map[string]VMConfig{
 					"test-vm": {
+						QemuBin: "qemu-system-x86_64",
 						Cmd: []string{
 							"-nodefaults",
 							"-machine q35,accel=kvm",
@@ -249,13 +250,13 @@ func TestResolveVM(t *testing.T) {
 	tempDir := t.TempDir()
 	testConfigFile := filepath.Join(tempDir, "test-config.toml")
 	testConfigContent := `[qemu]
-bin = "qemu-system-x86_64"
 img = "qemu-img"
 
 [vars]
 home = "/home/user"
 
 [vm.test-vm]
+qemu_bin = "qemu-system-x86_64"
 cmd = [
     "-nodefaults -machine q35,accel=kvm,kernel-irqchip=split",
     "-cpu host -smp 2 -m 4096",
@@ -284,6 +285,7 @@ vm_port = 22`
 		},
 		VMs: map[string]VMConfig{
 			"test-vm": {
+				QemuBin: "qemu-system-x86_64",
 				Cmd: []string{
 					"-nodefaults -machine q35,accel=kvm,kernel-irqchip=split",
 					"-cpu host -smp 2 -m 4096",
@@ -330,7 +332,7 @@ vm_port = 22`
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := config.ResolveVM(tt.vmName, tt.configPath)
+			got, err := config.ResolveVM(tt.vmName, tt.configPath, map[string]interface{}{})
 			if (err != nil) != tt.wantErr {
 				t.Errorf("ResolveVM() error = %v, wantErr %v", err, tt.wantErr)
 				return
@@ -342,7 +344,7 @@ vm_port = 22`
 				if !reflect.DeepEqual(got.Cmd, tt.wantCmd) {
 					t.Errorf("ResolveVM() cmd = %v, want %v", got.Cmd, tt.wantCmd)
 				}
-				expectedDataDir := filepath.Join(tempDir, "vm.test-vm")
+				expectedDataDir := filepath.Join(tempDir, ".qqmgr", "test-config.toml", "vm.test-vm")
 				if got.DataDir != expectedDataDir {
 					t.Errorf("ResolveVM() dataDir = %v, want %v", got.DataDir, expectedDataDir)
 				}
@@ -448,10 +450,10 @@ func TestVmEntryGetAutoInjectedArgs(t *testing.T) {
 
 	args := entry.GetAutoInjectedArgs()
 	expected := []string{
-		fmt.Sprintf("-pidfile %s", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "pid")),
-		fmt.Sprintf("-monitor unix:%s,server,nowait", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "monitor.socket")),
-		fmt.Sprintf("-serial file:%s", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "serial")),
-		fmt.Sprintf("-qmp unix:%s,server,nowait", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "qmp.socket")),
+		"-pidfile", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "pid"),
+		"-monitor", fmt.Sprintf("unix:%s,server,nowait", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "monitor.socket")),
+		"-serial", fmt.Sprintf("file:%s", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "serial")),
+		"-qmp", fmt.Sprintf("unix:%s,server,nowait", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "qmp.socket")),
 	}
 
 	if !reflect.DeepEqual(args, expected) {
@@ -473,13 +475,14 @@ func TestVmEntryGetFullCommand(t *testing.T) {
 	}
 
 	fullCmd := entry.GetFullCommand()
+	// Note: SplitCmdArgs splits "-machine q35" into ["-machine", "q35"]
 	expected := []string{
 		"-nodefaults",
-		"-machine q35",
-		fmt.Sprintf("-pidfile %s", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "pid")),
-		fmt.Sprintf("-monitor unix:%s,server,nowait", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "monitor.socket")),
-		fmt.Sprintf("-serial file:%s", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "serial")),
-		fmt.Sprintf("-qmp unix:%s,server,nowait", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "qmp.socket")),
+		"-machine", "q35",
+		"-pidfile", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "pid"),
+		"-monitor", fmt.Sprintf("unix:%s,server,nowait", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "monitor.socket")),
+		"-serial", fmt.Sprintf("file:%s", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "serial")),
+		"-qmp", fmt.Sprintf("unix:%s,server,nowait", filepath.Join(cwd, ".qqmgr", "vm.test-vm", "qmp.socket")),
 	}
 
 	if !reflect.DeepEqual(fullCmd, expected) {
@@ -500,9 +503,10 @@ func TestSSHConfigValidation(t *testing.T) {
 		{
 			name: "valid SSH config",
 			content: `[qemu]
-bin = "qemu-system-x86_64"
+img = "qemu-img"
 
 [vm.test-vm]
+qemu_bin = "qemu-system-x86_64"
 cmd = ["-nodefaults"]
 
 [vm.test-vm.ssh]
@@ -513,9 +517,10 @@ vm_port = 22`,
 		{
 			name: "missing SSH port",
 			content: `[qemu]
-bin = "qemu-system-x86_64"
+img = "qemu-img"
 
 [vm.test-vm]
+qemu_bin = "qemu-system-x86_64"
 cmd = ["-nodefaults"]`,
 			wantErr:  true,
 			errorMsg: "VM 'test-vm' missing required SSH port configuration",
@@ -523,9 +528,10 @@ cmd = ["-nodefaults"]`,
 		{
 			name: "missing VM port (should default to 22)",
 			content: `[qemu]
-bin = "qemu-system-x86_64"
+img = "qemu-img"
 
 [vm.test-vm]
+qemu_bin = "qemu-system-x86_64"
 cmd = ["-nodefaults"]
 
 [vm.test-vm.ssh]

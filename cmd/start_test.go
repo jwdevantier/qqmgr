@@ -86,13 +86,19 @@ func TestStartVM(t *testing.T) {
 
 	// Create a test VM entry
 	vmEntry := &config.VmEntry{
-		Name: "test-vm",
-		Cmd:  []string{"-nodefaults", "-machine", "none", "-display", "none"},
+		Name:    "test-vm",
+		QemuBin: "/nonexistent/qemu-system-x86_64",
+		Cmd:     []string{"-nodefaults", "-machine", "none", "-display", "none"},
 		Vars: map[string]interface{}{
 			"ssh_host": 2089,
 			"ssh_vm":   22,
 		},
 		DataDir: filepath.Join(tempDir, "vm.test-vm"),
+	}
+
+	// Create runtime directory
+	if err := os.MkdirAll(vmEntry.DataDir, 0755); err != nil {
+		t.Fatalf("Failed to create runtime directory: %v", err)
 	}
 
 	// Test that startVM fails with invalid QEMU binary
@@ -125,8 +131,9 @@ exit 1
 
 	// Create a test VM entry
 	vmEntry := &config.VmEntry{
-		Name: "test-vm",
-		Cmd:  []string{"-nodefaults", "-machine", "none", "-display", "none"},
+		Name:    "test-vm",
+		QemuBin: mockQEMU,
+		Cmd:     []string{"-nodefaults", "-machine", "none", "-display", "none"},
 		Vars: map[string]interface{}{
 			"ssh_host": 2089,
 			"ssh_vm":   22,
@@ -138,11 +145,6 @@ exit 1
 	if err := os.MkdirAll(vmEntry.DataDir, 0755); err != nil {
 		t.Fatalf("Failed to create runtime directory: %v", err)
 	}
-
-	// Temporarily modify PATH to use our mock QEMU
-	originalPath := os.Getenv("PATH")
-	os.Setenv("PATH", tempDir+":"+originalPath)
-	defer os.Setenv("PATH", originalPath)
 
 	// Test that startVM captures stderr output
 	err = startVM(vmEntry)
@@ -168,7 +170,6 @@ func TestStartCommandIntegration(t *testing.T) {
 	// Create a test configuration file
 	configContent := fmt.Sprintf(`
 [qemu]
-bin = "qemu-system-x86_64"
 img = "qemu-img"
 
 [vars]
@@ -176,6 +177,7 @@ home = "%s"
 data_dir = "%s"
 
 [vm.test-vm]
+qemu_bin = "qemu-system-x86_64"
 cmd = [
     "-nodefaults -machine q35,accel=kvm,kernel-irqchip=split",
     "-cpu host -smp 2 -m 4096",
@@ -253,7 +255,7 @@ sleep 10
 			return
 		}
 
-		vmEntry, err := cfg.ResolveVM("test-vm", configFile)
+		vmEntry, err := cfg.ResolveVM("test-vm", configFile, map[string]interface{}{})
 		if err != nil {
 			t.Errorf("Failed to resolve VM: %v", err)
 			return
@@ -311,8 +313,9 @@ exit 1
 
 	// Create a test VM entry with invalid arguments
 	vmEntry := &config.VmEntry{
-		Name: "test-vm",
-		Cmd:  []string{"-invalid-option"},
+		Name:    "test-vm",
+		QemuBin: mockQEMU,
+		Cmd:     []string{"-invalid-option"},
 		Vars: map[string]interface{}{
 			"ssh_host": 2089,
 			"ssh_vm":   22,
@@ -324,11 +327,6 @@ exit 1
 	if err := os.MkdirAll(vmEntry.DataDir, 0755); err != nil {
 		t.Fatalf("Failed to create runtime directory: %v", err)
 	}
-
-	// Temporarily modify PATH to use our mock QEMU
-	originalPath := os.Getenv("PATH")
-	os.Setenv("PATH", tempDir+":"+originalPath)
-	defer os.Setenv("PATH", originalPath)
 
 	// Test that startVM captures and reports the error
 	err = startVM(vmEntry)
