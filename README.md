@@ -1,24 +1,16 @@
-# qqmgr - Quick QEMU (VM) manager
+# qqmgr - Quick QEMU Manager
 
-qqmgr is written to help with:
+A CLI tool for managing QEMU virtual machines in development contexts.
 
-1. managing (and reusing) VM configurations
-2. managing and building VM images (raw/empty images and cloud-init customized images)
-3. starting-, stopping and querying the status of VM's
-   * supports scripting through optional JSON output
-4. communicating with VM's
-   * Supports `ssh`, `get` and `put` commands
-   * `ssh` uses connection caching, making scripting with this feature faster
-5. Convenient debugging of QEMU itself code
-   * `qemu` command is a wrapper for launching a preconfigured instance of `gdb`
-   * will automatically be configured with the QEMU binary and arguments from the VM configuration
-   * further arguments to GDB can be passed by adding `-- <gdb args>`
+**Features:**
 
-This tool is basically written in reaction to the difficulty of remembering all the various command flags I wanted to pass when launching QEMU
-and the difficulty of managing several almost, but not quite, same configurations.
-
-Furthermore, this tool provides ways of configuring VM images using cloud-init. It can download (and cache) base images and packages
-and generate cloud-init files from Go template files.
+- Manage VM configurations with template-based variable substitution
+- Build and cache VM images (raw disks and cloud-init images)
+- Control VM lifecycle: start, stop, status
+- SSH/SCP operations with connection caching
+- Monitor VM serial console and QEMU logs
+- Debug QEMU with integrated GDB support
+- Scriptable via HTTP/JSON API
 
 ## Commands Overview
 
@@ -45,113 +37,21 @@ and generate cloud-init files from Go template files.
 ### QEMU Debugging
 - `qqmgr gdb <vm-name> [-- gdb-args]` - Debug QEMU with GDB
 
-## SSH Configuration
-Any keys in the `[ssh]` section inserted directly into the SSH configuration file generated for a given VM.
-Note that config keys are the exact same as used in `~/.ssh/config`.
+## HTTP/JSON API
 
-**NOTE:** Be sure to include `IdentityFile = "<path to ssh key>"` for passwordless login,
-parts of `qqmgr` relies on it.
+qqmgr exposes VM and image management over HTTP with JSON request/response format.
 
-## VM Configuration
+See [HTTP API documentation](docs/http_api.md) for details.
 
-qqmgr uses TOML configuration files to define VMs with a template system for managing complex QEMU arguments.
+## Configuration
+See [configuration documentation](docs/config.md) for details.
 
-### Basic VM Definition
-
-```toml
-[vm.myvm]
-cmd = [
-    "-machine q35,accel=kvm",
-    "-cpu host -smp 2 -m 4096",
-    "-netdev user,id=net0,hostfwd=tcp::{{.vm.ssh.port}}-:{{.vm.ssh.vm_port}}",
-    "-drive id=boot,file=/path/to/image.qcow2,format=qcow2,if=virtio"
-]
-
-[vm.myvm.ssh]
-port = 2222        # Required for SSH commands
-vm_port = 22       # Optional, defaults to 22
-```
-
-### Global Variables
-
-Define reusable variables in `[vars]`:
-
-```toml
-[vars]
-q35_base = "-machine q35,accel=kvm -device virtio-rng-pci"
-imgs_dir = "/data/images"
-
-[vm.test]
-cmd = [
-    "{{.q35_base}}",                                    # Reference global vars
-    "-drive id=boot,file={{.imgs_dir}}/test.qcow2,format=qcow2,if=virtio"
-]
-```
-
-### VM-Specific Variables
-
-```toml
-# put VM-specific vars in [vm.<vm name>.vars] section
-[vm.test.vars]
-custom_device = "-device nvme,serial=test123"
-# ... additional variables
-
-[vm.test]
-cmd = [
-    "{{.q35_base}}",
-    "{{.vm.custom_device}}"     # Reference with .vm prefix
-]
-```
-
-### Special Variables
-
-- `{{.vm.ssh.port}}`
-    - required, HOST port to map VM SSH port to
-    - from `[vm.<vm-name>.ssh].port` in config
-- `{{.vm.ssh.vm_port}}`
-    - optional, defaults to port 22
-    - from `[vm.<vm-name>.ssh].vm_port` in config
-
-- `{{.img.image-name}}` - Path to the image defined by `[img.<image name>]`
-    - `{{index .img "<image-name>"}}` - if image name uses dashes or similar characters
-
-## Image Building
-
-### Raw Images
-```toml
-[img.test-disk]
-builder = "raw" 
-img_size = "1G"
-```
-
-### Cloud-Init Images
-```toml
-[img.fedora]
-builder = "cloud-init"
-img_size = "10G"
-build_args = ["-m", "2048", "-smp", "2", "..."]
-
-[img.fedora.base_img]
-url = "https://example.com/fedora.qcow2"
-sha256sum = "abc123..."
-
-[[img.fedora.templates]]
-template = "templates/user-data.tpl"
-output = "user-data"
-
-[img.fedora.env]
-hostname = "test-vm"
-# ... template variables
-```
-
-### Advanced Features
-- `env_hook` - Dynamic variable generation via scripts
-- `sources` - Include additional files in cloud-init ISO
-- Template system with Go template syntax
+## Building Images
+See [image documentation](docs/images.md) for details.
 
 ## Debugging QEMU
 
-qqmgr provides integrated GDB support for debugging QEMU itself during development:
+GDB integration for debugging QEMU during development:
 
 ```bash
 # Launch VM with GDB attached to QEMU process
@@ -161,9 +61,7 @@ qqmgr gdb myvm
 qqmgr gdb myvm -- -ex "break nvme_admin_cmd" -ex "run"
 ```
 
-The GDB integration automatically:
-- Uses the QEMU binary from your config
-- Applies the VM's QEMU arguments  
-- Sets up the debugging environment
-
-This makes it seamless to debug QEMU features while testing them with your configured VMs.
+The command loads GDB with:
+- QEMU binary from your VM configuration
+- VM's QEMU arguments (config + auto-injected runtime args)
+- Signal handling configured for QEMU (SIGUSR1 passthrough)
