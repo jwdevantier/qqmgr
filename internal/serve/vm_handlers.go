@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	"qqmgr/internal"
 	"qqmgr/internal/vm"
 	"qqmgr/internal/vmutil"
 )
@@ -66,6 +67,16 @@ func (s *Server) vmStatus(w http.ResponseWriter, r *http.Request, vmName string)
 	// Read SSH config content if available
 	var sshConfigContent string
 	if configPath := vmEntry.SshConfigPath(); configPath != "" {
+		stat, err := os.Stat(configPath)
+		if err != nil {
+			internal.GenerateSSHConfig(s.appCtx, vmName)
+		} else if stat.IsDir() {
+			ErrorResponse(w, http.StatusConflict, "Cannot read SSH config, object at path is a directory", "", map[string]any{
+				"vm":   vmName,
+				"path": configPath,
+			})
+			return
+		}
 		if data, err := os.ReadFile(configPath); err == nil {
 			sshConfigContent = string(data)
 		}
@@ -133,7 +144,11 @@ func (s *Server) vmStart(w http.ResponseWriter, r *http.Request, vmName string) 
 		if status.PID != nil {
 			extra["pid"] = *status.PID
 		}
-		ErrorResponse(w, http.StatusConflict, fmt.Sprintf("VM '%s' is already running (PID: %d)", vmName, *status.PID), "VM_ALREADY_RUNNING", extra)
+		OkResponse(w, http.StatusOK, map[string]any{
+			"message": fmt.Sprintf("VM '%s' is already running", vmName),
+			"vm":      vmName,
+			"pid":     *status.PID,
+		})
 		return
 	}
 
